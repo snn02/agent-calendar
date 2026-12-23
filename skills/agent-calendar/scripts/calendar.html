@@ -20,7 +20,7 @@
 #cal030 .legend button{display:inline-flex;gap:6px;align-items:center;font-size:12px;min-height:30px;border-radius:20px}
 #cal030 .legend button.cat[aria-pressed=true]{color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--paper));border-color:var(--tone)}
 #cal030 .legend button.cat[aria-pressed=true]::after{content:"✓"}
-#cal030 .dot{display:inline-block;width:8px;height:8px;background:var(--tone);border-radius:50%}
+#cal030 .dot{display:inline-block;width:8px;height:8px;background:color-mix(in srgb,var(--mark) 80%,var(--ink));border-radius:50%}
 #cal030 .week,#cal030 .month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border-top:1px solid var(--line)}
 #cal030 .col{min-width:0;border-left:1px solid var(--line);padding-bottom:10px}
 #cal030 .col:first-child{border:0}
@@ -29,7 +29,7 @@
 #cal030 .dow,#cal030 .week .date{display:block;text-align:center;padding:10px 0;color:var(--dim);font-size:12px;width:100%;font-weight:500}
 #cal030 .num{display:grid;place-items:center;margin:3px auto 0;width:30px;height:30px;font-size:17px;font-weight:600;color:var(--ink);border-radius:50%}
 #cal030 .now .num{background:var(--key);color:var(--flip)}
-#cal030 .entry{color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--paper));border-radius:6px;overflow-wrap:anywhere;box-shadow:inset 3px 0 var(--tone);font-size:13px;padding:8px 8px 9px 10px;margin:0 5px 6px;display:grid;gap:5px;text-align:left;align-content:start}
+#cal030 .entry{color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,var(--paper));border-radius:6px;overflow-wrap:anywhere;box-shadow:inset 3px 0 var(--mark);font-size:13px;padding:8px 8px 9px 10px;margin:0 5px 6px;display:grid;gap:5px;text-align:left;align-content:start}
 #cal030 .entry b{font-weight:600}
 #cal030 .entry small{font-size:11px;line-height:1.35}
 #cal030 .col .entry{width:calc(100% - 10px)}
@@ -102,7 +102,7 @@ function matches(e){
 }
 function color(e){
  const index=palette.indexOf(e.color);
- return (index<0?cats.indexOf(e.category):index)%4
+ return index<0?-(cats.indexOf(e.category)%4)-1:index
 }
 function jump(step){
  if(mode!=='month')return plus(focus,step*(mode==='week'?7:1));
@@ -117,7 +117,9 @@ function range(d){
 function available(d){const [a,b]=range(d);return iso(a)<=keys.at(-1)&&iso(b)>=keys[0]}
 function el(tag,cls,txt){let n=document.createElement(tag);if(cls)n.className=cls;if(txt!==undefined)n.textContent=txt;return n}
 function button(txt,label){let n=el('button','',txt);n.type='button';n.setAttribute('aria-label',label);return n}
-function tone(n,i){n.style.setProperty('--tone','var(--c'+i+')');return n}
+function tone(n,i){const hue=i<0?'var(--c'+(-i-1)+')':palette[i];
+ n.style.setProperty('--mark',hue);
+ n.style.setProperty('--tone',i<0?hue:'color-mix(in srgb,'+hue+' 36%,var(--ink))');return n}
 function dot(i){return tone(el('i','dot'),i)}
 function heading(a,b){
  if(mode==='month'){let x=fmt(a,{month:'long',year:'numeric'});return x[0].toUpperCase()+x.slice(1)}
@@ -142,7 +144,7 @@ function render(){
   total+=rows.length;
   if(month){
    const n=button('',label);n.className='cell'+cl;n.dataset.date=k;n.append(el('span','num',d.getUTCDate()));
-   if(!part){n.disabled=true;n.setAttribute('aria-label',k+' · нет данных')}const dots=el('span','dots');for(const r of [...new Set(rows.map(color))])dots.append(dot(r));n.append(dots);area.append(n);continue
+   if(!part){n.disabled=true;n.setAttribute('aria-label',k+' · нет данных')}const dots=el('span','dots');for(const r of [...new Set(rows.map(color))].slice(0,4))dots.append(dot(r));n.append(dots);area.append(n);continue
   }
   const col=week?el('div','col'+cl):area;
   if(week){area.append(col);const b=button(days[wd],label);b.dataset.date=k;b.className='date';b.append(el('span','num',d.getUTCDate()));col.append(b)}

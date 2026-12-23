@@ -56,6 +56,25 @@ renderer = runpy.run_path(
 
 
 class Display(TestCase):
+    def test_all_day_offset(self):
+        src = dict(
+            start=start + timedelta(hours=21),
+            end=start + timedelta(hours=45),
+            all_day=True,
+            busy=True,
+            summary="Demo",
+            category="",
+            color="",
+            project="",
+        )
+        days = collect(
+            start, start + timedelta(days=2), ZoneInfo("UTC"), {"actuals": [src]}
+        )["days"]
+        self.assertEqual(
+            [day["events"][0]["time"] for day in days.values()],
+            ["21:00–24:00", "00:00–21:00"],
+        )
+
     def test_isolation(self):
         data = example()
         self.assertNotIn("private-", json.dumps(data))

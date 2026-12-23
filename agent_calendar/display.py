@@ -45,7 +45,7 @@ def slices(events, a, b, zone, role):
                 dict(
                     role=role,
                     time="Весь день"
-                    if e["all_day"]
+                    if e["all_day"] and e["start"] <= x and e["end"] >= y
                     else fmt(max(e["start"], x), min(e["end"], y)),
                     title=e["summary"],
                     category=e["category"],
