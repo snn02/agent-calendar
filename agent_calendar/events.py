@@ -108,6 +108,17 @@ def expand(data, start, end, zone, participant=None):
             ):
                 continue
         row = item(e, zone)
+        if "ATTENDEE" in e:
+            from .meetings import participants, response
+            from collections import Counter
+
+            row["answers"] = dict(
+                Counter(
+                    response(person)["partstat"]
+                    for person in participants(e)
+                    if str(person).casefold() != str(e.get("organizer", "")).casefold()
+                )
+            )
         if "RECURRENCE-ID" in e:
             row["recurrence_id"] = e.decoded("RECURRENCE-ID").isoformat()
         if row["start"] < end and (row["end"] > start or row["start"] >= start):

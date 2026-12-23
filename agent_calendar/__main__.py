@@ -50,6 +50,7 @@ def parser():
         ("meeting", "Возможности приглашений и статусы участников"),
         ("calendars", "Найти доступные календари"),
         ("view", "Повестка дня, недели или месяца"),
+        ("display", "Данные календаря для показа агентом"),
         ("list", "События за период"),
         ("busy", "Занятость владельца или коллеги"),
         ("conflicts", "Пересечения занятости по профилям"),
@@ -113,11 +114,18 @@ def parser():
                 ("participant", "Фрагмент имени или адреса участника"),
             ):
                 q.add_argument("--" + key, help=help_text)
+        if name == "display":
+            q.add_argument(
+                "--compare",
+                action="store_true",
+                help="Обе настроенные роли, в зоне planning",
+            )
         if name == "view":
             q.add_argument("view", choices=["day", "week", "month"])
             q.add_argument("--date", help="YYYY-MM-DD, по умолчанию сегодня")
         if name in (
             "list",
+            "display",
             "search",
             "busy",
             "free",
@@ -204,6 +212,12 @@ def run(args):
         return setup(args.from_profile, args.read_only), UTC
     if cmd == "profiles":
         return manage(args), UTC
+    if cmd == "display":
+        require(
+            not args.compare or (args.profile is None and args.role != "actuals"),
+            "--compare использует только настроенные роли.",
+        )
+        display_role = args.role or ("selected" if args.profile else "planning")
     if args.profile is None:
         args.profile, p = configured(args.role or "planning")
     else:
@@ -284,6 +298,25 @@ def run(args):
     path = client.own(cals)
     if cmd in ("update", "move", "delete"):
         return change(client, path, cmd, obj, args.confirm, zone), zone
+    if cmd == "display":
+        from .display import collect
+
+        require(b - a <= timedelta(days=101), "Сократите период.")
+        rows = {display_role: client.read(path, a, b, zone)}
+        if args.compare:
+            alt_name, alt = configured("actuals")
+            reader = Client(alt)
+            other = reader.own(reader.discover())
+            require(
+                (reader.base.hostname, reader.base.port or 443, other)
+                != (client.base.hostname, client.base.port or 443, path),
+                "Один календарь настроен для двух ролей.",
+                3,
+            )
+            rows["actuals"] = reader.read(other, a, b, ZoneInfo(alt["timezone"]))
+        result = collect(a, b, zone, rows)
+        result["today"] = datetime.now(zone).date().isoformat()
+        return result, zone
     if cmd == "meeting":
         if args.action == "capabilities":
             return meetings.capabilities(client, path)[0], zone
