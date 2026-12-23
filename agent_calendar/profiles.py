@@ -26,42 +26,19 @@ def root():
 
 def valid_name(name):
     return isinstance(name, str) and re.fullmatch(
-        r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", name
+        r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,65}", name
     )
-
-
-def legacy():
-    path = folder(40) / ".agents/config/work-time-calendar.json"
-    if not path.is_file():
-        return {}
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
-    result = {}
-    for n, p in data["connections"].items():
-        if p.get("provider") == "caldav" and valid_name(n):
-            result["wt-" + n] = dict(
-                url=p["url"],
-                calendar_name=p["calendar_name"],
-                credential_target=p["credential_target"],
-                timezone=data["timezone"],
-                aliases={},
-            )
-    return result
 
 
 def names():
-    return sorted(
-        list(legacy())
-        + [p.stem[2:] for p in root().glob("p-*.json") if valid_name(p.stem[2:])]
-    )
+    return sorted(p.stem[2:] for p in root().glob("p-*.json")
+                  if p.is_file() and valid_name(p.stem[2:]))
 
 
 def profile(name):
-    if name.startswith("wt-"):
-        p = legacy().get(name)
-    else:
-        require(valid_name(name))
-        path = root() / ("p-" + name + ".json")
-        p = json.loads(path.read_text("utf-8")) if path.is_file() else None
+    require(valid_name(name))
+    path = root() / ("p-" + name + ".json")
+    p = json.loads(path.read_text("utf-8")) if path.is_file() else None
     require(p, "Профиль не найден. Выполните profiles или setup.", 3)
     require(type(p.get("read_only", False)) is bool, "Некорректный режим доступа.", 3)
     ZoneInfo(p["timezone"])
@@ -112,7 +89,6 @@ def setup(source=None, read_only=False):
     name = ask("Имя профиля (латиница, цифры, _ или -):")
     require(
         valid_name(name)
-        and not name.lower().startswith("wt-")
         and name.lower() not in [x.lower() for x in names()],
         "Имя занято или недопустимо.",
     )
@@ -214,7 +190,6 @@ def _manage(args):
         return {"profiles": names()}
     require(name, "Укажите --profile.")
     old = profile(name)
-    inherited = name.startswith("wt-")
 
     def summary(p):
         return dict(
@@ -222,7 +197,7 @@ def _manage(args):
             calendar=p["calendar_name"],
             timezone=p["timezone"],
             read_only=p.get("read_only", False),
-            inherited=inherited,
+            inherited=False,  # Retain the profiles show JSON contract.
         )
 
     if action != "edit":
@@ -230,9 +205,6 @@ def _manage(args):
     if action == "show":
         require(not args.confirm)
         return summary(old)
-    require(
-        not inherited, "Унаследованный профиль меняется в исходной конфигурации.", 3
-    )
     new = old.copy()
     if action == "edit":
         require(args.access or args.timezone, "Укажите --access или --timezone.")

@@ -44,7 +44,7 @@ def parser():
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     for name, label in [
-        ("profiles", "Имена доступных подключений"),
+        ("profiles", "Локальные профили agent-calendar"),
         ("setup", "Мастер нового подключения"),
         ("check", "Проверить выбранный календарь"),
         ("meeting", "Права, статусы и управление встречами организатора"),
@@ -90,7 +90,7 @@ def parser():
                 "--read-only", action="store_true", help="Ограничить профиль чтением"
             )
             q.add_argument(
-                "--from-profile", help="Выбрать другой календарь с тем же подключением"
+                "--from-profile", help="Использовать существующий локальный профиль для нового календаря"
             )
         if name in ("profiles", "setup"):
             continue

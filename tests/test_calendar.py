@@ -56,6 +56,15 @@ class Events(unittest.TestCase):
         self.assertNotIn("Секрет", str(rows))
         self.assertNotIn("summary", rows[0])
 
+    def test_stored_metadata_without_external_profile(self):
+        from agent_calendar.events import parse, item
+
+        data, _ = draft(dict(OBJ, category="", project=""), Z)
+        event = parse(data).walk("VEVENT")[0]
+        event.add("X-WORK-TIME-META", '{"project":"Demo","category":"Test"}')
+        result = item(event, Z)
+        self.assertEqual((result["project"], result["category"]), ("Demo", "test"))
+
     def test_no_injection(self):
         for change in (
             dict(summary="X\r\nATTENDEE:abc"),

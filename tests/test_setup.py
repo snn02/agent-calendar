@@ -17,17 +17,12 @@ class SetupTests(unittest.TestCase):
             return stack.enter_context(patch(path, **kw))
 
         mock("agent_calendar.profiles.root", return_value=directory)
-        mock(
-            "agent_calendar.profiles.legacy",
-            return_value={
-                "wt-example": dict(
-                    url="https://example.org",
-                    timezone="UTC",
-                    calendar_name="Demo",
-                    credential_target="example",
-                    aliases={},
-                )
-            },
+        self.base = dict(
+            url="https://example.org",
+            timezone="UTC",
+            calendar_name="Demo",
+            credential_target="example",
+            aliases={},
         )
         self.stdin = mock("sys.stdin.isatty", return_value=True)
         mock("sys.stderr", new=Mock())
@@ -70,7 +65,8 @@ class SetupTests(unittest.TestCase):
 
     def test_reuse(self):
         self.inputs.side_effect = ["new", "1", ""]
-        profiles.setup("wt-example")
+        profiles.save("example", self.base)
+        profiles.setup("example")
         self.get.assert_not_called()
         self.vault.CredWrite.assert_not_called()
         self.assertEqual(profiles.profile("new")["credential_target"], "example")
@@ -106,7 +102,8 @@ class SetupTests(unittest.TestCase):
             )[0]
 
         self.inputs.side_effect = ["local", "1", ""]
-        profiles.setup("wt-example", True)
+        profiles.save("example", self.base)
+        profiles.setup("example", True)
         self.assertTrue(manage("show")["read_only"])
         self.assertNotIn("credential", str(manage("show")))
         self.assertTrue(manage("edit --timezone Europe/Berlin")["preview"])
@@ -129,13 +126,20 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(manage("delete")["preview"])
         self.assertEqual(manage("delete --confirm")["deleted"], "local")
         self.vault.CredDelete.assert_not_called()
-        self.assertEqual(profiles.names(), ["wt-example"])
-        with self.assertRaises(Problem):
-            run(
-                parser().parse_args(
-                    "profiles delete --profile wt-example --confirm".split()
-                )
-            )
+        self.assertEqual(profiles.names(), ["example"])
+
+    def test_local_only(self):
+        with patch.object(profiles, "folder", side_effect=AssertionError):
+            self.assertEqual(profiles.names(), [])
+            with self.assertRaises(Problem):
+                profiles.profile("wt-example")
+            self.inputs.side_effect = ["wt-example", "https://example.org", "UTC", "demo", "1", ""]
+            profiles.setup()
+            self.assertEqual(profiles.names(), ["wt-example"])
+            self.assertEqual(profiles.profile("wt-example")["calendar_name"], "Me")
+            self.inputs.side_effect = ["WT-EXAMPLE"]
+            with self.assertRaises(Problem):
+                profiles.setup()
 
     def test_read_only_transport(self):
         from agent_calendar.dav import Client
@@ -151,7 +155,8 @@ class SetupTests(unittest.TestCase):
         from agent_calendar.__main__ import run, parser
 
         self.inputs.side_effect = ["local", "1", ""]
-        profiles.setup("wt-example")
+        profiles.save("example", self.base)
+        profiles.setup("example")
 
         def competing_edit(*args, **kwargs):
             with self.assertRaises(Problem) as ex:
