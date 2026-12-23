@@ -19,6 +19,7 @@ with zipfile.ZipFile(archive) as z:
                 "README.md",
                 "SECURITY.md",
                 "install.ps1",
+                "migrate_profile.py",
                 "examples/event.json",
                 "skills/agent-calendar/SKILL.md",
                 "skills/agent-calendar/scripts/render.py",

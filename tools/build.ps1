@@ -22,7 +22,7 @@ if ($LASTEXITCODE) {throw 'Dependencies failed'}
 Get-ChildItem -LiteralPath $deps | Where-Object Name -NotIn 'bin','Scripts' | Copy-Item -Destination $runtime -Recurse
 New-Item -ItemType Directory "$runtime/agent_calendar","$stage/skills/agent-calendar","$stage/examples" | Out-Null
 Copy-Item agent_calendar/__init__.py,agent_calendar/__main__.py,agent_calendar/changes.py,agent_calendar/meetings.py,agent_calendar/snapshots.py,agent_calendar/invitations.py,agent_calendar/availability.py,agent_calendar/display.py,agent_calendar/dav.py,agent_calendar/profiles.py,agent_calendar/period.py,agent_calendar/events.py,agent_calendar/schedule.py "$runtime/agent_calendar"
-Copy-Item tools/agent-calendar.cmd,README.md,SECURITY.md,install.ps1 $stage
+Copy-Item tools/agent-calendar.cmd,tools/migrate_profile.py,README.md,SECURITY.md,install.ps1 $stage
 Copy-Item skills/agent-calendar/SKILL.md "$stage/skills/agent-calendar"
 New-Item -ItemType Directory "$stage/skills/agent-calendar/scripts" | Out-Null
 Copy-Item skills/agent-calendar/scripts/calendar.html,skills/agent-calendar/scripts/render.py "$stage/skills/agent-calendar/scripts"
