@@ -112,7 +112,9 @@ def modify(event, cmd, changes):
             params = dict(old.params) if old is not None else None
             event.pop(field, None)
             if key == "transparent":
-                event.add(field, "TRANSPARENT" if value else "OPAQUE")
+                event.add(
+                    field, "TRANSPARENT" if value else "OPAQUE", parameters=params
+                )
             elif value:
                 event.add(field, value, parameters=params)
     for field in ("DTSTAMP", "LAST-MODIFIED"):

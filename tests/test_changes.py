@@ -139,8 +139,13 @@ class ChangeTests(unittest.TestCase):
         self.assertEqual(ex.exception.code, 5)
 
     def test_transparency_independent_of_status(self):
-        data = self.data.replace(b"X-CUSTOM:keep", b"STATUS:CANCELLED\r\nTRANSP:OPAQUE")
+        data = self.data.replace(
+            b"X-CUSTOM:keep", b"STATUS:CANCELLED\r\nTRANSP;X-CUSTOM=keep:OPAQUE"
+        )
         self.client.lookup.return_value = ("/own/test.ics", parse(data), '"v1"')
         preview = self.apply("update", False, transparent=True)
         self.assertFalse(preview["before"]["transparent"])
         self.assertTrue(preview["after"]["transparent"])
+
+        event = self.client.lookup.return_value[1].walk("VEVENT")[0]
+        self.assertEqual(event["TRANSP"].params["X-CUSTOM"], "keep")
