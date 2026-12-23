@@ -96,3 +96,53 @@ class SetupTests(unittest.TestCase):
             profiles.setup()
         self.get.assert_not_called()
         self.discovery.assert_not_called()
+
+    def test_manage_local(self):
+        from agent_calendar.__main__ import run, parser
+
+        def manage(s):
+            return run(
+                parser().parse_args(("profiles " + s + " --profile local").split())
+            )[0]
+
+        self.inputs.side_effect = ["local", "1", ""]
+        profiles.setup("wt-example", True)
+        self.assertTrue(manage("show")["read_only"])
+        self.assertNotIn("credential", str(manage("show")))
+        self.assertTrue(manage("edit --timezone Europe/Berlin")["preview"])
+        self.assertEqual(manage("show")["timezone"], "UTC")
+        self.assertEqual(
+            manage("edit --timezone Europe/Berlin --confirm")["timezone"],
+            "Europe/Berlin",
+        )
+        self.stdin.return_value = False
+        with self.assertRaises(Problem):
+            manage("edit --access write --confirm")
+        with patch("agent_calendar.__main__.Client") as client:
+            with self.assertRaises(Problem):
+                run(
+                    parser().parse_args(
+                        "add --profile local --input - --confirm".split()
+                    )
+                )
+            client.assert_not_called()
+        self.assertTrue(manage("delete")["preview"])
+        self.assertEqual(manage("delete --confirm")["deleted"], "local")
+        self.vault.CredDelete.assert_not_called()
+        self.assertEqual(profiles.names(), ["wt-example"])
+        with self.assertRaises(Problem):
+            run(
+                parser().parse_args(
+                    "profiles delete --profile wt-example --confirm".split()
+                )
+            )
+
+    def test_read_only_transport(self):
+        from agent_calendar.dav import Client
+
+        client = Client(dict(url="https://example.org", read_only=True), ("u", "fake"))
+        with patch("http.client.HTTPSConnection") as conn:
+            for method in ("PUT", "DELETE"):
+                with self.assertRaises(Problem):
+                    client.request(method, "/own/x.ics")
+            conn.assert_not_called()

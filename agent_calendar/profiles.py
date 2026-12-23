@@ -63,6 +63,7 @@ def profile(name):
         path = root() / ("p-" + name + ".json")
         p = json.loads(path.read_text("utf-8")) if path.is_file() else None
     require(p, "Профиль не найден. Выполните profiles или setup.", 3)
+    require(type(p.get("read_only", False)) is bool, "Некорректный режим доступа.", 3)
     ZoneInfo(p["timezone"])
     return p
 
@@ -81,14 +82,17 @@ def credentials(p):
         ) from None
 
 
-def save(name, p):
+def save(name, p, *, replace=False):
     dest = root() / ("p-" + name + ".json")
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix("." + uuid.uuid4().hex)
     try:
         with tmp.open("x", encoding="utf8") as f:
             json.dump(p, f, ensure_ascii=False, indent=2)
-        tmp.rename(dest)  # Windows refuses to replace an existing file.
+        if replace:
+            tmp.replace(dest)
+        else:
+            tmp.rename(dest)  # Windows refuses to replace an existing file.
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -98,7 +102,7 @@ def ask(label):
     return input().strip()
 
 
-def setup(source=None):
+def setup(source=None, read_only=False):
     from .dav import Client
 
     require(
@@ -131,6 +135,7 @@ def setup(source=None):
             aliases={},
         )
         client = Client(p, (user, getpass.getpass("Пароль приложения (скрыт): ")))
+    p["read_only"] = read_only or bool(source and old.get("read_only"))
     cals = client.discover()
     for i, cal in enumerate(cals, 1):
         print(
@@ -174,3 +179,66 @@ def setup(source=None):
             win32cred.CredDelete(p["credential_target"], 1)
             raise
     return {"profile": name, "connected": True}
+
+
+def allow_write(p):
+    require(
+        p.get("read_only", False) is False, "Профиль доступен только для чтения.", 3
+    )
+
+
+def manage(args):
+    name = args.profile
+    action = args.action
+    if action == "list":
+        require(not any((name, args.access, args.timezone, args.confirm)))
+        return {"profiles": names()}
+    require(name, "Укажите --profile.")
+    old = profile(name)
+    inherited = name.startswith("wt-")
+
+    def summary(p):
+        return dict(
+            profile=name,
+            calendar=p["calendar_name"],
+            timezone=p["timezone"],
+            read_only=p.get("read_only", False),
+            inherited=inherited,
+        )
+
+    if action != "edit":
+        require(not args.access and not args.timezone)
+    if action == "show":
+        require(not args.confirm)
+        return summary(old)
+    require(
+        not inherited, "Унаследованный профиль меняется в исходной конфигурации.", 3
+    )
+    new = old.copy()
+    if action == "edit":
+        require(args.access or args.timezone, "Укажите --access или --timezone.")
+        if args.timezone:
+            ZoneInfo(args.timezone)
+            new["timezone"] = args.timezone
+        if args.access:
+            new["read_only"] = args.access == "read"
+    if not args.confirm:
+        return dict(
+            preview=True,
+            before=summary(old),
+            after=summary(new) if action == "edit" else None,
+        )
+    if action == "delete":
+        (root() / ("p-" + name + ".json")).unlink()
+        return dict(deleted=name, credentials_removed=False, events_removed=False)
+    if old.get("read_only") and not new["read_only"]:
+        require(
+            sys.stdin.isatty()
+            and sys.stderr.isatty()
+            and ask("Для разрешения записи введите имя профиля:") == name,
+            "Разрешить запись можно только в терминале владельца.",
+            3,
+        )
+    save(name, new, replace=True)
+    require(profile(name) == new, "Проверьте настройки профиля.", 4)
+    return summary(new)

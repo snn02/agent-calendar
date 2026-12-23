@@ -7,7 +7,7 @@ import warnings
 from datetime import datetime, UTC, date, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import __version__, Problem, require
-from .profiles import setup, names, profile
+from .profiles import setup, manage, profile, allow_write
 from .period import bounds
 from .schedule import instant, occupied, windows, intervals, categories, agenda
 from .dav import Client, resolve
@@ -49,7 +49,23 @@ def parser():
         q.add_argument(
             "--json", action="store_true", help="JSON (по умолчанию, кроме view)"
         )
+        if name == "profiles":
+            q.add_argument(
+                "action",
+                nargs="?",
+                choices=("list", "show", "edit", "delete"),
+                default="list",
+            )
+            q.add_argument("--profile")
+            q.add_argument("--access", choices=("read", "write"))
+            q.add_argument("--timezone", help="Часовой пояс IANA")
+            q.add_argument(
+                "--confirm", action="store_true", help="Применить изменение профиля"
+            )
         if name == "setup":
+            q.add_argument(
+                "--read-only", action="store_true", help="Ограничить профиль чтением"
+            )
             q.add_argument(
                 "--from-profile", help="Выбрать другой календарь с тем же подключением"
             )
@@ -123,10 +139,12 @@ def payload():
 def run(args):
     cmd = args.cmd
     if cmd == "setup":
-        return setup(args.from_profile), UTC
+        return setup(args.from_profile, args.read_only), UTC
     if cmd == "profiles":
-        return {"profiles": names()}, UTC
+        return manage(args), UTC
     p = profile(args.profile)
+    if cmd in ("add", "book") and args.confirm:
+        allow_write(p)
     zone = ZoneInfo(p["timezone"])
     if cmd == "view":
         day = date.fromisoformat(args.date) if args.date else datetime.now(zone).date()
