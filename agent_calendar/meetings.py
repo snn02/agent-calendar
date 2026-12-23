@@ -1,5 +1,6 @@
 """CalDAV scheduling discovery and attendee responses (RFC 6638)."""
 
+import re
 from . import require
 from .dav import C, D
 
@@ -10,7 +11,13 @@ STATES = {"NEEDS-ACTION", "ACCEPTED", "DECLINED", "TENTATIVE", "DELEGATED"}
 def properties(client, path, fields):
     rows = client.prop(path, fields)
     require(len(rows) == 1, "Нет однозначного ответа DAV.", 4)
-    return rows[0][1]
+    href, fields = rows[0]
+    require(
+        href and client.path(href).rstrip("/") == path.rstrip("/"),
+        "Сервер вернул другой ресурс.",
+        4,
+    )
+    return fields
 
 
 def link(client, props, key):
@@ -51,12 +58,33 @@ def privileges(props):
     }
 
 
+def valid_mail(uri):
+    if not uri.startswith("mailto:") or len(uri) > 261:
+        return False
+    local, _, domain = uri[7:].partition("@")
+    return bool(
+        len(local) <= 64
+        and re.fullmatch(r"[a-zA-Z0-9_+-]+(?:\.[a-zA-Z0-9_+-]+)*", local)
+        and domain
+        and all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", label)
+            for label in domain.split(".")
+        )
+    )
+
+
 def capabilities(client, path):
     code, _, dav = client.request("OPTIONS", path)
     require(200 <= code < 300, "Не удалось проверить возможности календаря.", 4)
     auto = "calendar-auto-schedule" in {tag.strip().lower() for tag in dav.split(",")}
     who, pr = principal(client)
     own = properties(client, path, RIGHTS)
+    kind = own.get(D + "resourcetype")
+    require(
+        kind is not None and kind.find(C + "calendar") is not None,
+        "Не подтверждён тип календаря.",
+        4,
+    )
     owner = link(client, own, D + "owner")
     mine = bool(owner and owner.rstrip("/") == who.rstrip("/"))
     rights = privileges(own)
@@ -85,7 +113,7 @@ def capabilities(client, path):
         inbox & {D + "all", C + "schedule-deliver", C + "schedule-deliver-reply"}
     )
     known = addresses(pr)
-    mail = any(s.startswith("mailto:") and "@" in s for s in known)
+    mail = any(valid_mail(s) for s in known)
     ok = auto and mine and writable and send and mail
     return dict(
         auto_schedule=auto,

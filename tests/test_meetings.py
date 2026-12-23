@@ -47,6 +47,18 @@ def fixture():
 
 
 class MeetingTests(TestCase):
+    def test_mismatch_and_invalid_email(self):
+        cl = fixture()
+        cl.prop.side_effect = lambda path, fields: [("/wrong/", cl.pathmap[path])]
+        with self.assertRaises(Problem):
+            meetings.capabilities(cl, "/events/")
+        cl = fixture()
+        cl.pathmap["/user/"][C + "calendar-user-address-set"] = href("mailto:@")
+        self.assertFalse(meetings.capabilities(cl, "/events/")[0]["can_create"])
+        cl.pathmap["/events/"].pop(D + "resourcetype")
+        with self.assertRaises(Problem):
+            meetings.capabilities(cl, "/events/")
+
     def test_rights(self):
         cl = fixture()
         info, _ = meetings.capabilities(cl, "/events/")
