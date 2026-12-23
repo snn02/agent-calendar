@@ -103,6 +103,45 @@ class Invitations(TestCase):
             ],
         )
 
+    def test_one_revision_per_change_and_no_put_on_cancel(self):
+        self.create()
+        self.assertIn(b"SEQUENCE:0", self.data)
+        self.data = self.data.replace(b"SEQUENCE:0\r\n", b"")
+        for version in (1, 2):
+            patch = dict(summary=str(version), start=f"2027-01-11T1{version}:00:00Z",
+                         end=f"2027-01-11T1{version}:30:00Z")
+            obj = dict(uid=self.uid, changes=patch)
+            plan = self.call("update", obj)
+            self.assertEqual(plan["sequence"], version)
+            result = self.call("update", obj, plan["confirmation"])
+            self.assertEqual(result["sequence"], version)
+            self.assertEqual(self.data.count(b"SEQUENCE:"), 1)
+        obj = dict(uid=self.uid)
+        self.call("cancel", obj, self.call("cancel", obj)["confirmation"])
+        self.assertEqual([x[0] for x in self.writes], ["PUT", "PUT", "PUT", "DELETE"])
+
+    def test_invalid_revision_or_lost_update(self):
+        self.create()
+        old = self.data
+        obj = dict(uid=self.uid, changes={"summary": "Revision"})
+        for value in (b"-1", b"2147483647", b"0\r\nSEQUENCE:1"):
+            self.data = old.replace(b"SEQUENCE:0", b"SEQUENCE:" + value)
+            with self.assertRaises(Problem):
+                self.call("update", obj)
+        self.data = old
+        plan = self.call("update", obj)
+        server = self.cl.request.side_effect
+
+        def lost_version(*args, **kwargs):
+            code, data, etag = server(*args, **kwargs)
+            return code, data.replace(b"SEQUENCE:1", b"SEQUENCE:0"), etag
+
+        self.cl.request.side_effect = lost_version
+        with self.assertRaises(Problem) as ex:
+            self.call("update", obj, plan["confirmation"])
+        self.assertEqual(ex.exception.code, 5)
+        self.assertEqual(len(self.writes), 2)
+
     def test_prevent_replay(self):
         token = self.call("create", self.obj)["confirmation"]
         self.create()

@@ -144,6 +144,15 @@ def response(a):
     )
 
 
+def revision(event):
+    value = event.get("SEQUENCE", 0)
+    require(
+        isinstance(value, int) and 0 <= value <= 2147483647,
+        "Некорректная версия встречи.", 4,
+    )
+    return int(value)
+
+
 def status(client, path, uid):
     require(
         isinstance(uid, str) and uid.strip() and len(uid) <= 1024 and uid.isprintable(),
@@ -166,6 +175,7 @@ def status(client, path, uid):
     return dict(
         uid=uid,
         etag=etag,
+        sequence=revision(event),
         organizer=str(org),
         is_organizer=str(org) in known if known else None,
         recurring=len(events) > 1

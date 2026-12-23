@@ -6,7 +6,7 @@ from datetime import datetime
 from . import Problem, require
 from .changes import modify, strong, snapshot
 from .events import draft, parse, resource
-from .meetings import participants, capabilities, valid_mail
+from .meetings import participants, capabilities, valid_mail, revision
 from .profiles import allow_write, root
 from copy import deepcopy
 from .changes import comparable
@@ -164,6 +164,7 @@ def write(client, path, profile, zone, op, obj, confirm):
         )
         cal = parse(data)
         event = single(cal)
+        event.add("sequence", 0)
         event.add("organizer", org)
         for mail in members:
             address = mailbox(mail)
@@ -230,6 +231,11 @@ def write(client, path, profile, zone, op, obj, confirm):
             if rest:
                 modify(event, "update", rest)
             require(before != snapshot(event, zone), "Изменений нет.")
+            # A combined time and content edit is one organizer revision.
+            previous = revision(event)
+            require(previous < 2147483647, "Исчерпан номер версии встречи.", 4)
+            event.pop("SEQUENCE", None)
+            event.add("sequence", previous + 1)
     recipients_list = recipients(event, known)
     after = None if op == "cancel" else snapshot(event, zone)
     plan = dict(
@@ -242,6 +248,7 @@ def write(client, path, profile, zone, op, obj, confirm):
         etag=etag,
         before=before,
         after=after,
+        sequence=revision(event),
         notification={"create": "invite", "update": "update", "cancel": "cancel"}[op],
     )
     token = digest(
@@ -275,12 +282,16 @@ def write(client, path, profile, zone, op, obj, confirm):
                 if status == 200:
                     seen = single(parse(body))
                     if (
-                        snapshot(seen, zone) == after
+                        revision(seen) >= plan["sequence"]
+                        and snapshot(seen, zone) == after
                         and properties_for_check(event) == properties_for_check(seen)
                         and str(seen.get("ORGANIZER")) == str(event["ORGANIZER"])
                         and recipients(seen, known) == recipients_list
                     ):
-                        return dict(verified=True, uid=uid, delivery="unconfirmed")
+                        return dict(
+                            verified=True, uid=uid, sequence=revision(seen),
+                            delivery="unconfirmed",
+                        )
     except (Exception, KeyboardInterrupt):
         raise Problem(UNKNOWN, 5) from None
     if code == 412:
