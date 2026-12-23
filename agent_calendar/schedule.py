@@ -99,3 +99,62 @@ def agenda(events, start, end, zone):
         lines.extend(rows)
         day += timedelta(days=1)
     return "\n".join(lines)
+
+
+def conflicts(events, a, b):
+    """Emit intersecting pairs with no summaries or attendee data."""
+
+    def reference(row):
+        return {k: row[k] for k in ("profile", "uid", "recurrence_id") if k in row}
+
+    active = []
+    found = []
+    for row in sorted(events, key=lambda e: e["start"]):
+        start, end = max(a, row["start"]), min(b, row["end"])
+        if not row["busy"] or start >= end:
+            continue
+        active = [e for e in active if e["end"] > start]
+        for other in active:
+            require(
+                len(found) < 10000, "Слишком много пересечений. Сократите период.", 4
+            )
+            found.append(
+                dict(
+                    start=start,
+                    end=min(end, other["end"]),
+                    events=[reference(other), reference(row)],
+                )
+            )
+        active.append(row)
+    return found
+
+
+def excluded(values, a, b, zone):
+    require(len(values) <= 32, "До 32 исключений.")
+
+    def block(x, y):
+        require(x < y, "Проверьте границы исключения.")
+        return dict(start=x, end=y, busy=True)
+
+    for value in values:
+        if "/" in value:
+            left, right = value.split("/")
+            yield block(instant(left, zone), instant(right, zone))
+        else:
+            left, right = value.split("-")
+            opening, closing = [
+                datetime.strptime(s, "%H:%M").time() for s in (left, right)
+            ]
+            day = a.astimezone(zone).date()
+            while day <= b.astimezone(zone).date():
+                yield block(
+                    stamp(datetime.combine(day, opening), zone),
+                    stamp(datetime.combine(day, closing), zone),
+                )
+                day += timedelta(days=1)
+
+
+def padded(events, before, after):
+    for e in events:
+        if e["busy"] and e["start"] < e["end"]:
+            yield dict(start=e["start"] - before, end=e["end"] + after, busy=True)

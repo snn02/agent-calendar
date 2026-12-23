@@ -10,7 +10,17 @@ from . import __version__, Problem, require
 from .profiles import setup, manage, profile, allow_write
 from .period import bounds
 from .changes import change, validate
-from .schedule import instant, occupied, windows, intervals, categories, agenda
+from .schedule import (
+    conflicts,
+    excluded,
+    padded,
+    instant,
+    occupied,
+    windows,
+    intervals,
+    categories,
+    agenda,
+)
 from .dav import Client, resolve
 from .events import item, draft, create, readback, resource
 
@@ -39,6 +49,7 @@ def parser():
         ("view", "Повестка дня, недели или месяца"),
         ("list", "События за период"),
         ("busy", "Занятость владельца или коллеги"),
+        ("conflicts", "Пересечения занятости по профилям"),
         ("free", "Общие свободные окна"),
         ("update", "Изменить поля одиночного события по UID"),
         ("move", "Перенести одиночное событие по UID"),
@@ -91,7 +102,15 @@ def parser():
         if name == "view":
             q.add_argument("view", choices=["day", "week", "month"])
             q.add_argument("--date", help="YYYY-MM-DD, по умолчанию сегодня")
-        if name in ("list", "search", "busy", "free", "book", "categories"):
+        if name in (
+            "list",
+            "search",
+            "busy",
+            "free",
+            "book",
+            "categories",
+            "conflicts",
+        ):
             q.add_argument(
                 "--from", dest="start", required=True, help="Дата или ISO со смещением"
             )
@@ -100,7 +119,32 @@ def parser():
             )
         if name in ("calendars", "busy"):
             q.add_argument("--name", help="Имя или часть названия календаря")
+        if name in ("book", "free", "conflicts"):
+            q.add_argument(
+                "--also",
+                action="append",
+                default=[],
+                help="Дополнительный профиль для чтения, повторяемый",
+            )
         if name in ("book", "free"):
+            q.add_argument(
+                "--buffer-before",
+                type=int,
+                default=0,
+                help="Минуты до занятых интервалов",
+            )
+            q.add_argument(
+                "--buffer-after",
+                type=int,
+                default=0,
+                help="Минуты после занятых интервалов",
+            )
+            q.add_argument(
+                "--exclude",
+                action="append",
+                default=[],
+                help="Ежедневно ЧЧ:ММ-ЧЧ:ММ или начало/конец ISO, повторяемый",
+            )
             q.add_argument(
                 "--with",
                 dest="people",
@@ -159,6 +203,15 @@ def run(args):
             a < b <= a + timedelta(days=367), "Проверьте границы периода (до 367 дней)."
         )
     if cmd in ("free", "book"):
+        require(
+            0 <= args.buffer_before <= 1440 and 0 <= args.buffer_after <= 1440,
+            "Буфер от 0 до 1440 минут.",
+        )
+        before, after = (
+            timedelta(minutes=args.buffer_before),
+            timedelta(minutes=args.buffer_after),
+        )
+        blocks = list(excluded(args.exclude, a, b, zone))
         require(len(args.people) <= 20, "До 20 календарей за один поиск.")
         list(windows([], a, b, zone, args.hours, args.minutes, args.weekdays))
     if cmd == "add":
@@ -186,6 +239,15 @@ def run(args):
     if cmd in ("update", "move", "delete"):
         obj = payload()
         validate(cmd, obj, args.confirm)
+    extras = {}
+    if cmd in ("book", "free", "conflicts"):
+        requested = [args.profile, *args.also]
+        require(
+            len(args.also) <= 20
+            and len(set(n.casefold() for n in requested)) == len(requested),
+            "Укажите до 20 различных дополнительных профилей.",
+        )
+        extras = {n: profile(n) for n in args.also}
     client = Client(p)
     cals = client.discover()
     if cmd == "calendars":
@@ -245,6 +307,20 @@ def run(args):
             for target in paths[:-1]
         ]
     events = []
+    left, right = (a - after, b + before) if cmd in ("free", "book") else (a, b)
+    sources = {(client.base.netloc.casefold(), target) for target in paths}
+    for name, other in extras.items():
+        reader = Client(other)
+        source = reader.own(reader.discover())
+        identity = (reader.base.netloc.casefold(), source)
+        require(
+            identity not in sources,
+            "Повторяющийся календарь. Проверьте набор профилей.",
+            3,
+        )
+        sources.add(identity)
+        rows = reader.read(source, left, right, ZoneInfo(other["timezone"]))
+        events.extend(dict(e, profile=name) for e in rows)
     for target in dict.fromkeys(paths):
         if cmd == "search":
             rows = client.read(target, a, b, zone, participant=args.participant)
@@ -263,12 +339,17 @@ def run(args):
                 ):
                     events.append(e)
         else:
-            events.extend(client.read(target, a, b, zone))
+            rows = client.read(target, left, right, zone)
+            if cmd == "conflicts":
+                rows = [dict(e, profile=args.profile) for e in rows]
+            events.extend(rows)
     result = dict(start=a, end=b, timezone=p["timezone"])
     if cmd == "view" and not args.json:
         return agenda(events, a, b, zone), zone
     if cmd in ("view", "list", "search"):
         result["items"] = events
+    elif cmd == "conflicts":
+        result["conflicts"] = conflicts(events, a, b)
     elif cmd == "categories":
         result["items"] = categories(events, a, b)
     elif cmd == "busy":
@@ -280,6 +361,7 @@ def run(args):
                 datetime.now(UTC).replace(second=0, microsecond=0)
                 + timedelta(minutes=1),
             )
+        events = [*padded(events, before, after), *blocks]
         slots = list(
             windows(events, a, b, zone, args.hours, args.minutes, args.weekdays)
         )
@@ -296,7 +378,9 @@ def run(args):
             data, event = draft(obj, zone, (start, start + duration))
             if args.confirm:
                 return create(client, path, data, event, zone), zone
-            return dict(preview=True, event=event, calendars=people), zone
+            return dict(
+                preview=True, event=event, calendars=people, profiles=requested
+            ), zone
     return result, zone
 
 
@@ -316,7 +400,8 @@ def main():
         flags = [
             s.split("=", 1)[0]
             for s in sys.argv[1:]
-            if s.startswith("--") and s.split("=", 1)[0] != "--with"
+            if s.startswith("--")
+            and s.split("=", 1)[0] not in ("--with", "--also", "--exclude")
         ]
         require(len(flags) == len(set(flags)), "Параметр задан дважды.")
         args = p.parse_args()
