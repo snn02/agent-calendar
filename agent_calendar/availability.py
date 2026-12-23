@@ -1,0 +1,116 @@
+"""Visible calendar entries are not a corporate directory."""
+
+from http.client import HTTPException
+from xml.etree.ElementTree import ParseError
+from datetime import timedelta
+from bisect import bisect_right
+from . import Problem, require
+from .dav import D, resolve
+from .meetings import properties, link, addresses, valid_mail
+from .schedule import occupied, padded, windows
+
+
+def people(client, cals, owner, aliases, action, text):
+    require(text.strip() and text.isprintable(), "Укажите имя.")
+    choices = [c for c in cals if c["path"] != owner]
+    if action == "search":
+        key = text.casefold()
+        items = []
+        for c in choices:
+            short = [a for a, path in aliases.items() if path == c["path"]]
+            if key in c["name"].casefold() or any(key in a for a in short):
+                items.append(dict(name=c["name"], aliases=short))
+        return dict(items=items)
+    key = text.strip().casefold()
+    matches = [
+        c
+        for c in choices
+        if c["name"].casefold() == key or c["path"] == aliases.get(key)
+    ]
+    require(len(matches) == 1, "Нужно полное имя или однозначный псевдоним.", 3)
+    path = matches[0]["path"]
+    found = next((c for c in choices if c["path"] == path), None)
+    require(found, "Календарь недоступен.", 3)
+    info = properties(client, path, "<d:owner/>")
+    who = link(client, info, D + "owner")
+    my = link(client, properties(client, owner, "<d:owner/>"), D + "owner")
+    emails = []
+    if who and my and who.rstrip("/") != my.rstrip("/"):
+        pr = properties(client, who, "<c:calendar-user-address-set/>")
+        emails = sorted(s[7:] for s in addresses(pr) if valid_mail(s))
+    return dict(name=found["name"], owner_emails=emails, unique=len(emails) == 1)
+
+
+def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks):
+    require(b - a <= timedelta(days=31, hours=1), "Сократите период до 31 дня.", 2)
+    require(args.people, "Укажите хотя бы одного коллегу через --with.")
+    columns = [dict(owner=True)]
+    paths = [path]
+    for name in args.people:
+        selected = resolve(cals, name, aliases)
+        require(selected not in paths, "Повтор или собственный календарь.", 3)
+        paths.append(selected)
+        columns.append(
+            dict(name=next(c["name"] for c in cals if c["path"] == selected))
+        )
+    flags = []
+    for target in paths:
+        try:
+            rows = client.read(target, a - after, b + before, zone)
+            spans = occupied(padded(rows, before, after), a, b)
+            flags.append(([end for _, end in spans], spans))
+        except (Problem, OSError, ValueError, KeyError, HTTPException, ParseError):
+            if target == path:
+                raise
+            flags.append(None)
+
+    def state(pair, x, y):
+        if pair is None:
+            return "unknown"
+        ends, spans = pair
+        idx = bisect_right(ends, x)
+        return "busy" if idx < len(spans) and spans[idx][0] < y else "free"
+
+    slots = []
+    delta = timedelta(minutes=args.minutes)
+    for x, end in windows(blocks, a, b, zone, args.hours, args.minutes, args.weekdays):
+        while x + delta <= end:
+            require(len(slots) < 5000, "Сократите период или увеличьте интервал.", 4)
+            states = [state(pair, x, x + delta) for pair in flags]
+            slots.append(
+                dict(
+                    start=x,
+                    end=x + delta,
+                    states=states,
+                    all_free=all(s == "free" for s in states),
+                )
+            )
+            x += delta
+    return dict(
+        timezone=str(zone), columns=columns, slots=slots, complete=None not in flags
+    )
+
+
+def ignore_one(client, path, uid, rows):
+    require(
+        uid.strip() and uid.isprintable() and len(uid) <= 1024, "Нужен UID события."
+    )
+    match = client.lookup(path, uid)
+    require(match, "Событие для переноса не найдено.", 4)
+    events = match[1].walk("VEVENT")
+    require(
+        len(events) == 1
+        and not any(
+            k in events[0]
+            for k in ("RRULE", "RDATE", "RECURRENCE-ID", "EXDATE", "EXRULE")
+        ),
+        "Серии исключать нельзя.",
+        4,
+    )
+    require(
+        sum(e["uid"] == uid for e in rows) <= 1
+        and not any(e["uid"] == uid and "recurrence_id" in e for e in rows),
+        "Неоднозначный UID.",
+        4,
+    )
+    return [e for e in rows if e["uid"] != uid]

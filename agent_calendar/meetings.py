@@ -32,7 +32,7 @@ def addresses(pr):
     if C + "calendar-user-address-set" not in pr:
         return set()
     return {
-        x.text.casefold()
+        x.text
         for x in pr[C + "calendar-user-address-set"].findall(D + "href")
         if x.text and x.text.isprintable()
     }
@@ -167,7 +167,7 @@ def status(client, path, uid):
         uid=uid,
         etag=etag,
         organizer=str(org),
-        is_organizer=str(org).casefold() in known if known else None,
+        is_organizer=str(org) in known if known else None,
         recurring=len(events) > 1
         or any(k in event for k in ("RRULE", "RDATE", "EXRULE", "EXDATE")),
         attendees=[response(a) for a in participants(event)],
