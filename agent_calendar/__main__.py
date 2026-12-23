@@ -51,6 +51,8 @@ def parser():
         ("calendars", "Найти доступные календари"),
         ("people", "Поиск по видимым календарям и адреса их владельцев"),
         ("availability", "Матрица занятости по интервалам"),
+        ("snapshot", "Локальные снимки календаря под защитой Windows"),
+        ("changes", "Сравнить календарь с локальным снимком"),
         ("view", "Повестка дня, недели или месяца"),
         ("display", "Данные календаря для показа агентом"),
         ("list", "События за период"),
@@ -142,6 +144,22 @@ def parser():
             q.add_argument(
                 "--ignore-uid",
                 help="Исключить одно своё событие при подборе времени для переноса",
+            )
+        if name == "snapshot":
+            q.add_argument("action", choices=("create", "list", "delete"))
+            q.add_argument("--from", dest="snapshot_start", help="Начало периода")
+            q.add_argument("--to", dest="snapshot_end", help="Конец, исключается")
+            q.add_argument("--ttl-days", type=int, help="Срок хранения от 1 до 30 дней")
+            q.add_argument(
+                "--confirm",
+                action="store_true",
+                help="Сохранить или удалить локальный снимок",
+            )
+        if name in ("snapshot", "changes"):
+            q.add_argument(
+                "--id",
+                required=name == "changes",
+                help="Идентификатор локального снимка",
             )
         if name == "view":
             q.add_argument("view", choices=["day", "week", "month"])
@@ -332,6 +350,10 @@ def run(args):
             aliases=list(p["aliases"]),
         ), zone
     path = client.own(cals)
+    if cmd in ("snapshot", "changes"):
+        from .snapshots import execute
+
+        return execute(args, client, path, zone), zone
     if cmd == "people":
         from .availability import people
 
