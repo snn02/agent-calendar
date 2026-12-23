@@ -88,3 +88,20 @@ $slot | & $cal book @range @opts --at $at --confirm
 `profiles show --profile demo` показывает календарь, зону и режим доступа без логина и ссылки на секрет. Для локального профиля `profiles edit --profile demo --timezone Europe/Moscow --access read` показывает изменение, `profiles delete --profile demo` показывает удаление настройки. Для применения добавьте `--confirm`. События и пароль Windows при этом сохраняются. Возврат `--access write` требует ввода имени профиля в интерактивном терминале. Подключения wt- управляются в исходной конфигурации.
 
 `setup --read-only` создаёт профиль только для чтения. Ограничение относится к конкретному профилю. Оно не меняет прав на сервере и не распространяется на другие подключения к тому же календарю. При использовании `--from-profile` режим чтения наследуется.
+
+## Изменение и удаление
+
+Команды `update`, `move` и `delete` работают с одним событием по точному UID. У профиля должны быть права записи. Изменение серий, приглашений и событий с организатором исключено.
+
+```powershell
+$edit = @{uid=$uid; changes=@{summary='Рабочая сессия';color='gold'}}
+$raw = $edit | ConvertTo-Json -Compress | & $cal update --profile $p --input -
+if ($LASTEXITCODE -ne 0) { throw 'Проверьте выбранное событие' }
+$preview = $raw | ConvertFrom-Json
+$preview
+# После проверки before и after и разрешения на изменение
+$edit.etag = $preview.etag
+$edit | ConvertTo-Json -Compress | & $cal update --profile $p --input - --confirm
+```
+
+Для `update` в changes допустимы summary, description, location, project, category, color и transparent. Для `move` передайте только start и end по правилам add. Перенос не проверяет конфликты автоматически. Для `delete` исключите changes. Во всех трёх случаях возьмите точное значение etag из предпросмотра, включая кавычки. Конфликт версии требует новой сверки. При коде 5 сначала проверьте состояние через `get --uid` и `list`. Не повторяйте запись автоматически.

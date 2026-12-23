@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import __version__, Problem, require
 from .profiles import setup, manage, profile, allow_write
 from .period import bounds
+from .changes import change, validate
 from .schedule import instant, occupied, windows, intervals, categories, agenda
 from .dav import Client, resolve
 from .events import item, draft, create, readback, resource
@@ -39,6 +40,9 @@ def parser():
         ("list", "События за период"),
         ("busy", "Занятость владельца или коллеги"),
         ("free", "Общие свободные окна"),
+        ("update", "Изменить поля одиночного события по UID"),
+        ("move", "Перенести одиночное событие по UID"),
+        ("delete", "Удалить одно событие по UID"),
         ("add", "Проверить или создать событие"),
         ("book", "Поставить в свободное окно"),
         ("get", "Прочитать событие по UID или ключу"),
@@ -109,7 +113,7 @@ def parser():
                 "--weekdays", action="store_true", help="Только понедельник–пятница"
             )
             q.add_argument("--minutes", type=int, required=True)
-        if name in ("add", "book"):
+        if name in ("add", "book", "update", "move", "delete"):
             q.add_argument(
                 "--input",
                 required=True,
@@ -143,7 +147,7 @@ def run(args):
     if cmd == "profiles":
         return manage(args), UTC
     p = profile(args.profile)
-    if cmd in ("add", "book") and args.confirm:
+    if cmd in ("add", "book", "update", "move", "delete") and args.confirm:
         allow_write(p)
     zone = ZoneInfo(p["timezone"])
     if cmd == "view":
@@ -179,6 +183,9 @@ def run(args):
         )
     if cmd == "get" and args.key is not None:
         require(re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args.key))
+    if cmd in ("update", "move", "delete"):
+        obj = payload()
+        validate(cmd, obj, args.confirm)
     client = Client(p)
     cals = client.discover()
     if cmd == "calendars":
@@ -191,6 +198,8 @@ def run(args):
             aliases=list(p["aliases"]),
         ), zone
     path = client.own(cals)
+    if cmd in ("update", "move", "delete"):
+        return change(client, path, cmd, obj, args.confirm, zone), zone
     if cmd == "check":
         return dict(connected=True, visible=len(cals), timezone=p["timezone"]), zone
     if cmd == "get":
