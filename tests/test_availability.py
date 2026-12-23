@@ -30,6 +30,34 @@ class Availability(TestCase):
         ):
             return run(parser().parse_args(op.split()))[0]
 
+    def test_address_and_partial(self):
+        from agent_calendar.dav import C
+
+        self.cl.pathmap["/a/"] = {D + "owner": href("/user/")}
+        self.cl.pathmap["/events/"][D + "owner"] = href("/other/")
+        for email, expected in [
+            ("straße@example.org", []),
+            ("Alice@example.org", ["Alice@example.org"]),
+        ]:
+            self.cl.pathmap["/user/"][C + "calendar-user-address-set"] = href(
+                "mailto:" + email
+            )
+            self.assertEqual(
+                self.call("people show --profile demo --name Alice")["owner_emails"],
+                expected,
+            )
+        self.cals[1]["name"] = "Alice Smith"
+        with self.assertRaises(Problem):
+            self.call("people show --profile demo --name Smith")
+
+    def test_partial_read(self):
+        from http.client import IncompleteRead
+        from xml.etree.ElementTree import ParseError
+
+        for err in (IncompleteRead(b""), ParseError()):
+            self.cl.read = Mock(side_effect=[[], err])
+            self.assertFalse(self.call("availability" + self.opts)["complete"])
+
     def test_matrix(self):
         self.cl.read = Mock(side_effect=[[self.row], []])
         got = self.call("availability" + self.opts)

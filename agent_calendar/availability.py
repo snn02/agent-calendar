@@ -1,5 +1,7 @@
 """Visible calendar entries are not a corporate directory."""
 
+from http.client import HTTPException
+from xml.etree.ElementTree import ParseError
 from datetime import timedelta
 from bisect import bisect_right
 from . import Problem, require
@@ -19,7 +21,14 @@ def people(client, cals, owner, aliases, action, text):
             if key in c["name"].casefold() or any(key in a for a in short):
                 items.append(dict(name=c["name"], aliases=short))
         return dict(items=items)
-    path = resolve(choices, text, aliases)
+    key = text.strip().casefold()
+    matches = [
+        c
+        for c in choices
+        if c["name"].casefold() == key or c["path"] == aliases.get(key)
+    ]
+    require(len(matches) == 1, "Нужно полное имя или однозначный псевдоним.", 3)
+    path = matches[0]["path"]
     found = next((c for c in choices if c["path"] == path), None)
     require(found, "Календарь недоступен.", 3)
     info = properties(client, path, "<d:owner/>")
@@ -33,7 +42,7 @@ def people(client, cals, owner, aliases, action, text):
 
 
 def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks):
-    require(b - a <= timedelta(days=32), "Сократите период до 31 дня.", 2)
+    require(b - a <= timedelta(days=31, hours=1), "Сократите период до 31 дня.", 2)
     require(args.people, "Укажите хотя бы одного коллегу через --with.")
     columns = [dict(owner=True)]
     paths = [path]
@@ -50,7 +59,7 @@ def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks)
             rows = client.read(target, a - after, b + before, zone)
             spans = occupied(padded(rows, before, after), a, b)
             flags.append(([end for _, end in spans], spans))
-        except (Problem, OSError, ValueError, KeyError):
+        except (Problem, OSError, ValueError, KeyError, HTTPException, ParseError):
             if target == path:
                 raise
             flags.append(None)
