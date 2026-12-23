@@ -98,7 +98,7 @@ class Client:
             and not path.startswith("//")
             and self.path(path) == path
         )
-        if method not in ("GET", "REPORT", "PROPFIND"):
+        if method not in ("GET", "REPORT", "PROPFIND", "OPTIONS"):
             allow_write(self.p)
         auth = base64.b64encode((self.user + ":" + self.password).encode()).decode()
         headers["Authorization"] = "Basic " + auth
@@ -118,6 +118,8 @@ class Client:
                 raise Problem(
                     "Сервер отклонил доступ. Проверьте учётную запись и права.", 3
                 )
+            if method == "OPTIONS":
+                return res.status, data, res.getheader("DAV", "")
             return res.status, data, res.getheader("ETag")
         finally:
             conn.close()
