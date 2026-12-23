@@ -49,6 +49,8 @@ def parser():
         ("check", "Проверить выбранный календарь"),
         ("meeting", "Возможности приглашений и статусы участников"),
         ("calendars", "Найти доступные календари"),
+        ("people", "Поиск по видимым календарям и адреса их владельцев"),
+        ("availability", "Матрица занятости по интервалам"),
         ("view", "Повестка дня, недели или месяца"),
         ("display", "Данные календаря для показа агентом"),
         ("list", "События за период"),
@@ -120,12 +122,21 @@ def parser():
                 action="store_true",
                 help="Обе настроенные роли, в зоне planning",
             )
+        if name == "people":
+            q.add_argument("action", choices=("search", "show"))
+            q.add_argument("--name", required=True)
+        if name == "free":
+            q.add_argument(
+                "--ignore-uid",
+                help="Исключить одно своё событие при подборе времени для переноса",
+            )
         if name == "view":
             q.add_argument("view", choices=["day", "week", "month"])
             q.add_argument("--date", help="YYYY-MM-DD, по умолчанию сегодня")
         if name in (
             "list",
             "display",
+            "availability",
             "search",
             "busy",
             "free",
@@ -148,7 +159,7 @@ def parser():
                 default=[],
                 help="Дополнительный профиль для чтения, повторяемый",
             )
-        if name in ("book", "free"):
+        if name in ("book", "free", "availability"):
             q.add_argument(
                 "--buffer-before",
                 type=int,
@@ -238,7 +249,7 @@ def run(args):
         require(
             a < b <= a + timedelta(days=367), "Проверьте границы периода (до 367 дней)."
         )
-    if cmd in ("free", "book"):
+    if cmd in ("free", "book", "availability"):
         require(
             0 <= args.buffer_before <= 1440 and 0 <= args.buffer_after <= 1440,
             "Буфер от 0 до 1440 минут.",
@@ -296,6 +307,16 @@ def run(args):
             aliases=list(p["aliases"]),
         ), zone
     path = client.own(cals)
+    if cmd == "people":
+        from .availability import people
+
+        return people(client, cals, path, p["aliases"], args.action, args.name), zone
+    if cmd == "availability":
+        from .availability import matrix
+
+        return matrix(
+            client, cals, path, p["aliases"], args, a, b, zone, before, after, blocks
+        ), zone
     if cmd in ("update", "move", "delete"):
         return change(client, path, cmd, obj, args.confirm, zone), zone
     if cmd == "display":
@@ -401,6 +422,10 @@ def run(args):
                     events.append(e)
         else:
             rows = client.read(target, left, right, zone)
+            if cmd == "free" and target == path and args.ignore_uid is not None:
+                from .availability import ignore_one
+
+                rows = ignore_one(client, path, args.ignore_uid, rows)
             if cmd == "conflicts":
                 rows = [dict(e, profile=args.profile) for e in rows]
             events.extend(rows)
