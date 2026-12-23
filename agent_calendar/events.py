@@ -66,13 +66,7 @@ def parse(data):
         "Невозможно прочитать все события.",
         4,
     )
-    return cal
-
-
-def expand(data, start, end, zone):
-    cal = parse(data)
-    rows = cal.walk("VEVENT")
-    for e in rows:
+    for e in cal.walk("VEVENT"):
         for field in ("DTSTART", "DTEND"):
             prop = e.get(field)
             if prop is not None and prop.params.get("TZID"):
@@ -81,6 +75,12 @@ def expand(data, start, end, zone):
                     "Неизвестный часовой пояс события.",
                     4,
                 )
+    return cal
+
+
+def expand(data, start, end, zone, participant=None):
+    cal = parse(data)
+    rows = cal.walk("VEVENT")
     if any("RRULE" in e or "RDATE" in e or "RECURRENCE-ID" in e for e in rows):
         for e in rows:
             rule = e.get("RRULE", {})
@@ -98,7 +98,18 @@ def expand(data, start, end, zone):
     for e in rows:
         if str(e.get("status", "")).upper() == "CANCELLED":
             continue
+        if participant:
+            entries = e.get("attendee", [])
+            entries = entries if isinstance(entries, list) else [entries]
+            if not any(
+                participant.casefold() in value.casefold()
+                for entry in entries
+                for value in (str(entry), str(entry.params.get("CN", "")))
+            ):
+                continue
         row = item(e, zone)
+        if "RECURRENCE-ID" in e:
+            row["recurrence_id"] = e.decoded("RECURRENCE-ID").isoformat()
         if row["start"] < end and (row["end"] > start or row["start"] >= start):
             result.append(row)
     return result

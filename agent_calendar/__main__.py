@@ -11,7 +11,7 @@ from .profiles import setup, names, profile
 from .period import bounds
 from .schedule import instant, occupied, windows, intervals, categories, agenda
 from .dav import Client, resolve
-from .events import draft, create, readback, resource
+from .events import item, draft, create, readback, resource
 
 
 class Parser(argparse.ArgumentParser):
@@ -41,7 +41,8 @@ def parser():
         ("free", "Общие свободные окна"),
         ("add", "Проверить или создать событие"),
         ("book", "Поставить в свободное окно"),
-        ("get", "Проверить своё событие по ключу"),
+        ("get", "Прочитать событие по UID или ключу"),
+        ("search", "Отобрать события по периоду и фильтрам"),
         ("categories", "Интервалы по категориям для анализа"),
     ]:
         q = sub.add_parser(name, help=label, description=label)
@@ -56,11 +57,21 @@ def parser():
             continue
         q.add_argument("--profile", required=True, help="Имя из profiles")
         if name == "get":
-            q.add_argument("--key", required=True)
+            identity = q.add_mutually_exclusive_group(required=True)
+            identity.add_argument("--key", help="Ключ создания agent-calendar")
+            identity.add_argument("--uid", help="Точный UID из list или search")
+        if name == "search":
+            for key, help_text in (
+                ("text", "Фрагмент заголовка, описания или места"),
+                ("category", "Точная основная категория"),
+                ("project", "Точное название проекта"),
+                ("participant", "Фрагмент имени или адреса участника"),
+            ):
+                q.add_argument("--" + key, help=help_text)
         if name == "view":
             q.add_argument("view", choices=["day", "week", "month"])
             q.add_argument("--date", help="YYYY-MM-DD, по умолчанию сегодня")
-        if name in ("list", "busy", "free", "book", "categories"):
+        if name in ("list", "search", "busy", "free", "book", "categories"):
             q.add_argument(
                 "--from", dest="start", required=True, help="Дата или ISO со смещением"
             )
@@ -140,7 +151,15 @@ def run(args):
         obj = payload()
         duration = timedelta(minutes=args.minutes)
         draft(obj, zone, (a, a + duration))
-    if cmd == "get":
+    if cmd == "search":
+        require(
+            all(
+                x is None or x.strip()
+                for x in (args.text, args.category, args.project, args.participant)
+            ),
+            "Пустой фильтр.",
+        )
+    if cmd == "get" and args.key is not None:
         require(re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args.key))
     client = Client(p)
     cals = client.discover()
@@ -157,6 +176,22 @@ def run(args):
     if cmd == "check":
         return dict(connected=True, visible=len(cals), timezone=p["timezone"]), zone
     if cmd == "get":
+        if args.uid is not None:
+            match = client.lookup(path, args.uid)
+            if not match:
+                return dict(found=False, event=None), zone
+            _, cal, etag = match
+            components = cal.walk("VEVENT")
+            masters = [e for e in components if "RECURRENCE-ID" not in e]
+            require(len(masters) == 1, "Нет однозначной основной записи серии.", 4)
+            master = masters[0]
+            return dict(
+                found=True,
+                event=item(master, zone),
+                etag=etag,
+                recurring=len(components) > 1
+                or any(k in master for k in ("RRULE", "RDATE", "RECURRENCE-ID")),
+            ), zone
         event = readback(
             client, resource(path, "ac-" + args.key + "@agent-calendar"), zone
         )
@@ -184,11 +219,28 @@ def run(args):
         ]
     events = []
     for target in dict.fromkeys(paths):
-        events.extend(client.read(target, a, b, zone))
+        if cmd == "search":
+            rows = client.read(target, a, b, zone, participant=args.participant)
+            for e in rows:
+                if args.text and not any(
+                    args.text.casefold() in e[k].casefold()
+                    for k in ("summary", "description", "location")
+                ):
+                    continue
+                if all(
+                    value is None or value.casefold() == e[k].casefold()
+                    for k, value in (
+                        ("project", args.project),
+                        ("category", args.category),
+                    )
+                ):
+                    events.append(e)
+        else:
+            events.extend(client.read(target, a, b, zone))
     result = dict(start=a, end=b, timezone=p["timezone"])
     if cmd == "view" and not args.json:
         return agenda(events, a, b, zone), zone
-    if cmd in ("view", "list"):
+    if cmd in ("view", "list", "search"):
         result["items"] = events
     elif cmd == "categories":
         result["items"] = categories(events, a, b)
@@ -270,7 +322,21 @@ def main():
             4,
         )
     print(
-        json.dumps(dict(error=message, code=code), ensure_ascii=False), file=sys.stderr
+        json.dumps(
+            dict(
+                error=message,
+                code=code,
+                kind={
+                    2: "input",
+                    3: "access",
+                    4: "unavailable",
+                    5: "unverified",
+                    130: "interrupted",
+                }[code],
+            ),
+            ensure_ascii=False,
+        ),
+        file=sys.stderr,
     )
     return code
 
