@@ -102,3 +102,29 @@ class Planning(unittest.TestCase):
         self.other.read.side_effect = Problem("denied", 3)
         with self.assertRaises(Problem):
             self.call("free" + self.options)
+
+    def test_same_calendar_implicit_https_port(self):
+        from urllib.parse import urlsplit
+
+        self.owner.base = urlsplit("https://example.org")
+        self.other.base = urlsplit("https://example.org:443")
+        self.other.own.return_value = "/a/"
+        with self.assertRaises(Problem):
+            self.call(
+                "conflicts --profile demo --also other --from 2099-01-12 --to 2099-01-13"
+            )
+
+    def test_ambiguous_daily_break(self):
+        from agent_calendar.schedule import excluded
+        from zoneinfo import ZoneInfo
+
+        start = datetime(2027, 11, 7, 4, tzinfo=UTC)
+        with self.assertRaises(Problem):
+            list(
+                excluded(
+                    ["01:00-01:30"],
+                    start,
+                    start + timedelta(hours=5),
+                    ZoneInfo("America/New_York"),
+                )
+            )

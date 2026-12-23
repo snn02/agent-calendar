@@ -25,6 +25,16 @@ def occupied(events, a, b):
     return result
 
 
+def local_boundary(day, clock, zone):
+    local = datetime.combine(day, clock)
+    value = stamp(local, zone)
+    require(
+        local.replace(tzinfo=zone, fold=1).astimezone(UTC) == value,
+        "Неоднозначная граница при переводе часов. Используйте границы ISO со смещениями.",
+    )
+    return value
+
+
 def windows(events, a, b, zone, hours, minutes, weekdays):
     require(1 <= minutes <= 1440, "Длительность от 1 до 1440 минут.")
     left, right = hours.split("-")
@@ -32,10 +42,10 @@ def windows(events, a, b, zone, hours, minutes, weekdays):
     require(opening < closing, "Часы поиска должны быть в пределах одного дня.")
     occupied_times = occupied(events, a, b)
     day = a.astimezone(zone).date()
-    while day <= b.astimezone(zone).date():
+    while day <= (b - timedelta(microseconds=1)).astimezone(zone).date():
         if not weekdays or day.weekday() < 5:
-            start = max(a, stamp(datetime.combine(day, opening), zone))
-            end = min(b, stamp(datetime.combine(day, closing), zone))
+            start = max(a, local_boundary(day, opening, zone))
+            end = min(b, local_boundary(day, closing, zone))
             for x, y in occupied_times + [(end, end)]:
                 if min(x, end) - start >= timedelta(minutes=minutes):
                     yield start, min(x, end)
@@ -146,10 +156,10 @@ def excluded(values, a, b, zone):
                 datetime.strptime(s, "%H:%M").time() for s in (left, right)
             ]
             day = a.astimezone(zone).date()
-            while day <= b.astimezone(zone).date():
+            while day <= (b - timedelta(microseconds=1)).astimezone(zone).date():
                 yield block(
-                    stamp(datetime.combine(day, opening), zone),
-                    stamp(datetime.combine(day, closing), zone),
+                    local_boundary(day, opening, zone),
+                    local_boundary(day, closing, zone),
                 )
                 day += timedelta(days=1)
 

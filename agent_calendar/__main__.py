@@ -308,11 +308,13 @@ def run(args):
         ]
     events = []
     left, right = (a - after, b + before) if cmd in ("free", "book") else (a, b)
-    sources = {(client.base.netloc.casefold(), target) for target in paths}
+    sources = {
+        (client.base.hostname, client.base.port or 443, target) for target in paths
+    }
     for name, other in extras.items():
         reader = Client(other)
         source = reader.own(reader.discover())
-        identity = (reader.base.netloc.casefold(), source)
+        identity = (reader.base.hostname, reader.base.port or 443, source)
         require(
             identity not in sources,
             "Повторяющийся календарь. Проверьте набор профилей.",
