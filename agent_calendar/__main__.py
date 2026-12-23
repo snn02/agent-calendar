@@ -250,6 +250,10 @@ def payload():
 
 def run(args):
     cmd = args.cmd
+    if cmd in ("snapshot", "changes"):
+        from .snapshots import prune
+
+        prune(datetime.now(UTC))
     if cmd == "setup":
         return setup(args.from_profile, args.read_only), UTC
     if cmd == "profiles":

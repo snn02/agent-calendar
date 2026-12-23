@@ -70,6 +70,30 @@ class Snapshots(TestCase):
         snapshots.prune(datetime.now(UTC) + timedelta(days=8))
         self.assertFalse(snapshots.target(key).exists())
 
+    def test_cleanup_before_network(self):
+        from agent_calendar.__main__ import run
+
+        key = self.call(self.create + " --confirm")["id"]
+        record = snapshots.load(key)
+        record["expires"] = "2020-01-01T00:00:00+00:00"
+        snapshots.target(key).write_bytes(
+            snapshots.protect(__import__("json").dumps(record).encode())
+        )
+        with (
+            patch("agent_calendar.__main__.configured", side_effect=Problem("missing")),
+            self.assertRaises(Problem),
+        ):
+            run(parser().parse_args(["snapshot", "list"]))
+        self.assertFalse(snapshots.target(key).exists())
+
+    def test_partial(self):
+        key = self.call(self.create + " --confirm")["id"]
+        other = self.call(self.create + " --confirm")["id"]
+        snapshots.target(other).write_bytes(b"bad")
+        result = self.call("snapshot list")
+        self.assertFalse(result["complete"])
+        self.assertEqual([x["id"] for x in result["snapshots"]], [key])
+
     def test_corruption(self):
         key = self.call(self.create + " --confirm")["id"]
         snapshots.target(key).write_bytes(b"bad")

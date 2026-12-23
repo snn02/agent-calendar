@@ -90,7 +90,9 @@ def load(key):
     )
     record = json.loads(protect(file.read_bytes(), decrypt=True))
     require(
-        record.get("id") == key and record.get("schema") == 1,
+        isinstance(record, dict)
+        and record.get("id") == key
+        and record.get("schema") == 1,
         "Другой формат снимка.",
         4,
     )
@@ -175,7 +177,6 @@ def execute(args, client, path, zone):
             str(zone),
         ]
     )
-    prune(now)
     if args.cmd == "snapshot" and args.action == "create":
         require(
             not args.id and args.snapshot_start and args.snapshot_end,
@@ -216,15 +217,24 @@ def execute(args, client, path, zone):
         if args.action == "list":
             require(args.id is None and not args.confirm)
             results = []
+            complete = True
             for file in sorted(folder().glob("*.dpapi")):
                 if not re.fullmatch(r"[0-9a-f]{32}\.dpapi", file.name):
                     continue
-                r = load(file.stem)
-                if r["source"] == source and datetime.fromisoformat(r["expires"]) > now:
+                try:
+                    r = load(file.stem)
+                    valid = (
+                        r["source"] == source
+                        and datetime.fromisoformat(r["expires"]) > now
+                    )
+                except (Problem, OSError, ValueError, TypeError, KeyError):
+                    complete = False
+                    continue
+                if valid:
                     results.append(
                         {k: r[k] for k in ("id", "start", "end", "created", "expires")}
                     )
-            return dict(snapshots=results)
+            return dict(snapshots=results, complete=complete)
     record = load(args.id)
     require(
         record["source"] == source and datetime.fromisoformat(record["expires"]) > now,
