@@ -9,6 +9,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import __version__, Problem, require
 from .profiles import setup, manage, profile, allow_write
 from .period import bounds
+from .profiles import configured
+from . import meetings
 from .changes import change, validate
 from .schedule import (
     conflicts,
@@ -45,6 +47,7 @@ def parser():
         ("profiles", "Имена доступных подключений"),
         ("setup", "Мастер нового подключения"),
         ("check", "Проверить выбранный календарь"),
+        ("meeting", "Возможности приглашений и статусы участников"),
         ("calendars", "Найти доступные календари"),
         ("view", "Повестка дня, недели или месяца"),
         ("list", "События за период"),
@@ -86,7 +89,18 @@ def parser():
             )
         if name in ("profiles", "setup"):
             continue
-        q.add_argument("--profile", required=True, help="Имя из profiles")
+        select = q.add_mutually_exclusive_group(
+            required=name in ("add", "book", "move", "update", "delete")
+        )
+        select.add_argument("--profile", help="Имя из profiles")
+        select.add_argument(
+            "--role",
+            choices=("planning", "actuals"),
+            help="Роль из settings.json. При чтении по умолчанию planning",
+        )
+        if name == "meeting":
+            q.add_argument("action", choices=("capabilities", "status"))
+            q.add_argument("--uid", help="UID встречи для status")
         if name == "get":
             identity = q.add_mutually_exclusive_group(required=True)
             identity.add_argument("--key", help="Ключ создания agent-calendar")
@@ -190,7 +204,15 @@ def run(args):
         return setup(args.from_profile, args.read_only), UTC
     if cmd == "profiles":
         return manage(args), UTC
-    p = profile(args.profile)
+    if args.profile is None:
+        args.profile, p = configured(args.role or "planning")
+    else:
+        p = profile(args.profile)
+    if cmd == "meeting":
+        require(
+            (args.action == "status") == (args.uid is not None),
+            "Укажите --uid только для status.",
+        )
     if cmd in ("add", "book", "update", "move", "delete") and args.confirm:
         allow_write(p)
     zone = ZoneInfo(p["timezone"])
@@ -262,6 +284,10 @@ def run(args):
     path = client.own(cals)
     if cmd in ("update", "move", "delete"):
         return change(client, path, cmd, obj, args.confirm, zone), zone
+    if cmd == "meeting":
+        if args.action == "capabilities":
+            return meetings.capabilities(client, path)[0], zone
+        return meetings.status(client, path, args.uid), zone
     if cmd == "check":
         return dict(connected=True, visible=len(cals), timezone=p["timezone"]), zone
     if cmd == "get":

@@ -261,3 +261,32 @@ def _manage(args):
     save(name, new, replace=True)
     require(profile(name) == new, "Проверьте настройки профиля.", 4)
     return summary(new)
+
+
+def configured(role):
+    """Only trusted per-user settings can select a calendar automatically."""
+    error = "Проверьте settings.json, имя профиля и календарь или укажите --profile."
+
+    def unique(pairs):
+        require(len(pairs) == len(dict(pairs)), error, 3)
+        return dict(pairs)
+
+    try:
+        with (root().parent / "settings.json").open("rb") as f:
+            data = f.read(65537)
+        require(len(data) <= 65536, error, 3)
+        settings = json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique)
+        choice = settings[role]
+        name = choice["profile"]
+        require(isinstance(name, str) and valid_name(name), error, 3)
+        p = profile(name)
+        require(
+            isinstance(choice["calendar"], str)
+            and choice["calendar"].strip()
+            and p["calendar_name"] == choice["calendar"],
+            error,
+            3,
+        )
+        return name, p
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        raise Problem(error, 3) from None
