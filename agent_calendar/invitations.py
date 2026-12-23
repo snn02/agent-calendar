@@ -7,7 +7,9 @@ from . import Problem, require
 from .changes import modify, strong, snapshot
 from .events import draft, parse, resource
 from .meetings import participants, capabilities, valid_mail
-from .profiles import allow_write
+from .profiles import allow_write, root
+from copy import deepcopy
+from .changes import comparable
 
 UNKNOWN = "Состояние встречи неизвестно. Проверьте get --uid и meeting status. Не повторяйте отправку."
 CONFLICT = "Предпросмотр устарел или изменён. Сверьте встречу заново."
@@ -35,6 +37,7 @@ def recipients(e, known):
     for person in [org, *participants(e)]:
         require(
             valid_mail(str(person))
+            and str(person.params.get("PARTSTAT", "")).upper() != "DELEGATED"
             and str(person.params.get("EMAIL", str(person)[7:])) == str(person)[7:]
             and str(person.params.get("SCHEDULE-AGENT", "SERVER")).upper() == "SERVER"
             and not any(
@@ -86,6 +89,28 @@ def single(cal):
         4,
     )
     return e
+
+
+def properties_for_check(event):
+    cleaned = deepcopy(event)
+    for person in [cleaned["ORGANIZER"], *participants(cleaned)]:
+        for field in ("PARTSTAT", "RSVP", "SCHEDULE-STATUS"):
+            person.params.pop(field, None)
+    return comparable(cleaned)
+
+
+def reserve(name):
+    folder = root().parent / "sent-meetings"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / name).open("xb"):
+            pass
+    except FileExistsError:
+        raise Problem(
+            "Запрос уже отправлялся. Проверьте UID, не повторяйте рассылку.", 4
+        ) from None
+    except OSError:
+        raise Problem("Не удалось защитить запрос от повтора.", 4) from None
 
 
 def digest(plan):
@@ -233,6 +258,7 @@ def write(client, path, profile, zone, op, obj, confirm):
     require(obj.get("confirmation") == token, CONFLICT, 4)
     payload = b"" if op == "cancel" else cal.to_ical()
     method = "DELETE" if op == "cancel" else "PUT"
+    reserve(digest(["create", uid]) if op == "create" else token)
     try:
         code, _, _ = client.request(method, url, payload, **condition)
         if code in (200, 201, 204):
@@ -250,6 +276,7 @@ def write(client, path, profile, zone, op, obj, confirm):
                     seen = single(parse(body))
                     if (
                         snapshot(seen, zone) == after
+                        and properties_for_check(event) == properties_for_check(seen)
                         and str(seen.get("ORGANIZER")) == str(event["ORGANIZER"])
                         and recipients(seen, known) == recipients_list
                     ):
