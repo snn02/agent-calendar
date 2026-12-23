@@ -5,7 +5,7 @@ import ssl
 from urllib.parse import urlsplit, urljoin, quote, unquote
 from defusedxml.ElementTree import fromstring
 from . import Problem, require
-from .profiles import credentials
+from .profiles import credentials, allow_write
 
 D = "{DAV:}"
 C = "{urn:ietf:params:xml:ns:caldav}"
@@ -98,6 +98,8 @@ class Client:
             and not path.startswith("//")
             and self.path(path) == path
         )
+        if method not in ("GET", "REPORT", "PROPFIND"):
+            allow_write(self.p)
         auth = base64.b64encode((self.user + ":" + self.password).encode()).decode()
         headers["Authorization"] = "Basic " + auth
         if body:
