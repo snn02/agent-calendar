@@ -183,7 +183,7 @@ class Client:
         )
         return matches[0]["path"]
 
-    def read(self, path, start, end, zone):
+    def read(self, path, start, end, zone, participant=None):
         from .events import expand
         from datetime import timedelta
 
@@ -203,6 +203,60 @@ class Client:
                 "Часть событий недоступна.",
                 4,
             )
-            events.extend(expand(pr[C + "calendar-data"].text, start, end, zone))
+            events.extend(
+                expand(pr[C + "calendar-data"].text, start, end, zone, participant)
+            )
             require(len(events) <= 20000, "Сократите период.", 4)
         return sorted(events, key=lambda e: e["start"])
+
+    def lookup(self, path, uid):
+        """Use a server-side filter then compare UID exactly, never use UID as a path."""
+        from xml.sax.saxutils import escape
+        from .events import parse
+
+        require(uid and len(uid) <= 1024 and uid.isprintable(), "Проверьте UID.")
+        xml = f"""<c:calendar-query {NS}><d:prop><c:calendar-data/></d:prop>
+        <c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT">
+        <c:prop-filter name="UID"><c:text-match>{escape(uid)}</c:text-match></c:prop-filter>
+        </c:comp-filter></c:comp-filter></c:filter></c:calendar-query>"""
+        matches = []
+        for href, pr in self.query("REPORT", path, xml):
+            require(
+                C + "calendar-data" in pr and pr[C + "calendar-data"].text,
+                "Неполный ответ поиска.",
+                4,
+            )
+            events = parse(pr[C + "calendar-data"].text).walk("VEVENT")
+            if not any(str(e.get("UID", "")) == uid for e in events):
+                continue
+            require(
+                href
+                and not href.startswith("//")
+                and not any(x in href for x in ("?", "#", "\\", "\r", "\n")),
+                "Недопустимый адрес ресурса.",
+                4,
+            )
+            url = self.path(urljoin(urljoin(self.p["url"], path), href))
+            leaf = url.removeprefix(path)
+            require(
+                url.startswith(path)
+                and leaf
+                and "/" not in leaf
+                and not re.search(r"%25|%2f|%5c|%00", leaf, re.I),
+                "Ресурс вне выбранного календаря.",
+                4,
+            )
+            matches.append(url)
+        if not matches:
+            return None
+        require(len(matches) == 1, "UID неоднозначен.", 4)
+        url = matches[0]
+        status, data, etag = self.request("GET", url)
+        require(status == 200, "Событие недоступно. Повторите поиск.", 4)
+        cal = parse(data)
+        require(
+            all(str(e.get("UID", "")) == uid for e in cal.walk("VEVENT")),
+            "Несовпадение UID.",
+            4,
+        )
+        return url, cal, etag
