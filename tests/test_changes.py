@@ -115,3 +115,32 @@ class ChangeTests(unittest.TestCase):
                 ),
                 1,
             )
+
+    def test_multiple_categories(self):
+        data = self.data.replace(b"X-CUSTOM:keep", b"CATEGORIES:work,second")
+        self.client.lookup.return_value = ("/own/test.ics", parse(data), '"v1"')
+        with self.assertRaises(Problem):
+            self.apply("update", category="new")
+        self.client.request.assert_not_called()
+
+    def test_loss_of_private_flag(self):
+        data = self.data.replace(b"X-CUSTOM:keep", b"CLASS:PRIVATE")
+        self.client.lookup.return_value = ("/own/test.ics", parse(data), '"v1"')
+
+        def strip(method, url, payload=None, **headers):
+            if method == "PUT":
+                self.saved = payload.replace(b"CLASS:PRIVATE\r\n", b"")
+                return 204, b"", None
+            return 200, self.saved, '"v2"'
+
+        self.client.request.side_effect = strip
+        with self.assertRaises(Problem) as ex:
+            self.apply("update", summary="B")
+        self.assertEqual(ex.exception.code, 5)
+
+    def test_transparency_independent_of_status(self):
+        data = self.data.replace(b"X-CUSTOM:keep", b"STATUS:CANCELLED\r\nTRANSP:OPAQUE")
+        self.client.lookup.return_value = ("/own/test.ics", parse(data), '"v1"')
+        preview = self.apply("update", False, transparent=True)
+        self.assertFalse(preview["before"]["transparent"])
+        self.assertTrue(preview["after"]["transparent"])

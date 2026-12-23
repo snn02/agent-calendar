@@ -102,14 +102,39 @@ def modify(event, cmd, changes):
     else:
         for key, value in changes.items():
             field = FIELDS[key]
+            old = event.get(field)
+            require(
+                not isinstance(old, list)
+                and not (key == "category" and old is not None and len(old.cats) > 1),
+                "Поле имеет несколько значений. Изменение отменено.",
+                4,
+            )
+            params = dict(old.params) if old is not None else None
             event.pop(field, None)
             if key == "transparent":
                 event.add(field, "TRANSPARENT" if value else "OPAQUE")
             elif value:
-                event.add(field, value)
+                event.add(field, value, parameters=params)
     for field in ("DTSTAMP", "LAST-MODIFIED"):
         event.pop(field, None)
         event.add(field, datetime.now(UTC))
+
+
+def snapshot(event, zone):
+    return dict(
+        item(event, zone),
+        transparent=str(event.get("TRANSP", "")).upper() == "TRANSPARENT",
+    )
+
+
+def comparable(event):
+    # Servers can revise bookkeeping timestamps and sequence numbers on PUT.
+    from copy import deepcopy
+
+    copy = deepcopy(event)
+    for field in ("DTSTAMP", "LAST-MODIFIED", "SEQUENCE"):
+        copy.pop(field, None)
+    return copy.to_ical()
 
 
 def change(client, path, cmd, obj, confirm, zone):
@@ -120,11 +145,11 @@ def change(client, path, cmd, obj, confirm, zone):
     require(strong(etag), "Сервер не предоставил сильный ETag. Запись запрещена.", 4)
     require(obj.get("etag", etag) == etag, CONFLICT, 4)
     event = single(cal)
-    before = item(event, zone)
+    before = snapshot(event, zone)
     after = None
     if cmd != "delete":
         modify(event, cmd, obj["changes"])
-        after = item(event, zone)
+        after = snapshot(event, zone)
         require(after["start"] < after["end"], "Некорректный интервал.")
         if cmd == "update":
             for key in ("project", "category"):
@@ -148,10 +173,9 @@ def change(client, path, cmd, obj, confirm, zone):
                 return dict(verified=True, deleted=True, uid=uid)
             if cmd != "delete" and code == 200:
                 observed = single(parse(data))
-                if (
-                    item(observed, zone) == after
-                    and observed.subcomponents == event.subcomponents
-                ):
+                if snapshot(observed, zone) == after and comparable(
+                    observed
+                ) == comparable(event):
                     return dict(verified=True, changed=True, event=after)
     except (Exception, KeyboardInterrupt):
         raise Problem(UNKNOWN, 5) from None
