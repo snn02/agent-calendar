@@ -47,7 +47,7 @@ def parser():
         ("profiles", "Имена доступных подключений"),
         ("setup", "Мастер нового подключения"),
         ("check", "Проверить выбранный календарь"),
-        ("meeting", "Возможности приглашений и статусы участников"),
+        ("meeting", "Права, статусы и управление встречами организатора"),
         ("calendars", "Найти доступные календари"),
         ("people", "Поиск по видимым календарям и адреса их владельцев"),
         ("availability", "Матрица занятости по интервалам"),
@@ -102,7 +102,20 @@ def parser():
             help="Роль из settings.json. При чтении по умолчанию planning",
         )
         if name == "meeting":
-            q.add_argument("action", choices=("capabilities", "status"))
+            q.add_argument(
+                "action",
+                choices=("capabilities", "status", "create", "update", "cancel"),
+            )
+            q.add_argument(
+                "--input",
+                choices=["-"],
+                help="JSON через stdin для create, update, cancel",
+            )
+            q.add_argument(
+                "--confirm-notifications",
+                action="store_true",
+                help="Разрешить запись с рассылкой при совпадении confirmation",
+            )
             q.add_argument("--uid", help="UID встречи для status")
         if name == "get":
             identity = q.add_mutually_exclusive_group(required=True)
@@ -223,6 +236,18 @@ def run(args):
         return setup(args.from_profile, args.read_only), UTC
     if cmd == "profiles":
         return manage(args), UTC
+    if cmd == "meeting":
+        writing = args.action in ("create", "update", "cancel")
+        require(
+            writing == (args.input == "-")
+            and (writing or not args.confirm_notifications),
+            "Проверьте --input и --confirm-notifications.",
+        )
+        if writing:
+            require(
+                args.profile or args.role == "planning",
+                "Для встречи укажите профиль или роль planning.",
+            )
     if cmd == "display":
         require(
             not args.compare or (args.profile is None and args.role != "actuals"),
@@ -341,7 +366,19 @@ def run(args):
     if cmd == "meeting":
         if args.action == "capabilities":
             return meetings.capabilities(client, path)[0], zone
-        return meetings.status(client, path, args.uid), zone
+        if args.action == "status":
+            return meetings.status(client, path, args.uid), zone
+        from .invitations import write
+
+        return write(
+            client,
+            path,
+            args.profile,
+            zone,
+            args.action,
+            payload(),
+            args.confirm_notifications,
+        ), zone
     if cmd == "check":
         return dict(connected=True, visible=len(cals), timezone=p["timezone"]), zone
     if cmd == "get":
