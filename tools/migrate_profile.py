@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 import sys
 import uuid
 from zoneinfo import ZoneInfo
@@ -15,15 +16,24 @@ def digest(name, data):
 
 
 def migrate(name, apply=None, undo=None):
-    require(profiles.valid_name(name) and not (apply and undo))
+    # Older clients validated only the source name, before adding a prefix.
+    require(isinstance(name, str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,65}", name))
+    require(apply is None or undo is None)
     dest = profiles.root() / ("p-" + name + ".json")
     if undo is not None:
-        require(not dest.is_symlink() and dest.is_file())
-        saved = json.loads(dest.read_text("utf8"))
-        marker = saved.pop("migration")
-        require(marker == undo == digest(name, saved))
-        dest.rename(dest.with_suffix("." + uuid.uuid4().hex + ".retired"))
-        return dict(retired=True)
+        import msvcrt
+
+        # Use the same byte-range lock as profiles edit and delete.
+        with dest.with_suffix(".lock").open("a+b") as lock:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            require(not dest.is_symlink() and dest.is_file())
+            saved = json.loads(dest.read_text("utf8"))
+            marker = saved.pop("migration")
+            require(marker == undo == digest(name, saved))
+            dest.rename(dest.with_suffix("." + uuid.uuid4().hex + ".retired"))
+            return dict(retired=True)
+
 
     # The old runtime resolves its trusted source. No connection data from stdin.
     require(not dest.exists() and not dest.is_symlink())

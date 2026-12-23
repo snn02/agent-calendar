@@ -68,3 +68,25 @@ class Migration(unittest.TestCase):
         with self.assertRaises(Problem):
             migrate(self.name)
         self.assertEqual(profiles.names(), [])
+
+    def test_long_former_name(self):
+        name = "wt-" + ("a" * 63)
+        with patch.object(profiles, "legacy", return_value={name: self.src}):
+            with patch.object(profiles, "valid_name", return_value=False):
+                token = migrate(name)["confirmation"]
+                migrate(name, apply=token)
+            self.assertEqual(profiles.names(), [name])
+            self.assertTrue(profiles.profile(name)["read_only"])
+            migrate(name, undo=token)
+
+    def test_undo_respects_profile_lock(self):
+        import msvcrt
+        token = migrate(self.name)["confirmation"]
+        migrate(self.name, apply=token)
+        path = profiles.root() / ("p-" + self.name + ".lock")
+        with path.open("a+b") as lock:
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            with self.assertRaises(OSError):
+                migrate(self.name, undo=token)
+        self.assertEqual(profiles.names(), [self.name])

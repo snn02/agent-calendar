@@ -26,7 +26,7 @@ def root():
 
 def valid_name(name):
     return isinstance(name, str) and re.fullmatch(
-        r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}", name
+        r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,65}", name
     )
 
 
