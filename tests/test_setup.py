@@ -146,3 +146,28 @@ class SetupTests(unittest.TestCase):
                 with self.assertRaises(Problem):
                     client.request(method, "/own/x.ics")
             conn.assert_not_called()
+
+    def test_edit_lock(self):
+        from agent_calendar.__main__ import run, parser
+
+        self.inputs.side_effect = ["local", "1", ""]
+        profiles.setup("wt-example")
+
+        def competing_edit(*args, **kwargs):
+            with self.assertRaises(Problem) as ex:
+                run(
+                    parser().parse_args(
+                        "profiles edit --profile local --timezone Europe/Berlin --confirm".split()
+                    )
+                )
+            self.assertEqual(ex.exception.code, 4)
+            original(*args, **kwargs)
+
+        original = profiles.save
+        with patch.object(profiles, "save", side_effect=competing_edit):
+            run(
+                parser().parse_args(
+                    "profiles edit --profile local --access read --confirm".split()
+                )
+            )
+        self.assertTrue(profiles.profile("local")["read_only"])

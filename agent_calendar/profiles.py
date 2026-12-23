@@ -188,6 +188,25 @@ def allow_write(p):
 
 
 def manage(args):
+    if args.action in ("edit", "delete") and args.confirm:
+        import msvcrt
+
+        require(valid_name(args.profile), "Нужен локальный профиль.")
+        root().mkdir(parents=True, exist_ok=True)
+        with (root() / ("p-" + args.profile + ".lock")).open("a+b") as lock:
+            lock.seek(0)
+            try:
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                raise Problem(
+                    "Профиль занят. Проверьте его перед повторной правкой.", 4
+                ) from None
+            # Closing the descriptor releases the byte-range lock.
+            return _manage(args)
+    return _manage(args)
+
+
+def _manage(args):
     name = args.profile
     action = args.action
     if action == "list":
