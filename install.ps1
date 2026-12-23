@@ -15,5 +15,7 @@ if ($LASTEXITCODE) {throw 'Installed command failed'}
 if ($WithSkill) {
     New-Item -ItemType Directory -Path $skill | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/skills/agent-calendar/SKILL.md" -Destination $skill
+    New-Item -ItemType Directory -Path "$skill/scripts" | Out-Null
+    Copy-Item -LiteralPath "$PSScriptRoot/skills/agent-calendar/scripts/render.py","$PSScriptRoot/skills/agent-calendar/scripts/calendar.html" -Destination "$skill/scripts"
 }
 Write-Output "$dest/agent-calendar.cmd"

@@ -21,6 +21,8 @@ with zipfile.ZipFile(archive) as z:
                 "install.ps1",
                 "examples/event.json",
                 "skills/agent-calendar/SKILL.md",
+                "skills/agent-calendar/scripts/render.py",
+                "skills/agent-calendar/scripts/calendar.html",
             }
             and not name.startswith("runtime/")
         ):
