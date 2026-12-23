@@ -76,3 +76,27 @@ class Lookup(TestCase):
         self.assertEqual(len(search("--participant anna")), 1)
         self.assertFalse(search("--participant missing"))
         self.assertNotIn("example.org", str(search("--participant demo")))
+
+    def test_bad_zone_or_orphan_override(self):
+        for bad in (
+            self.data.replace(
+                b"DTSTART;VALUE=DATE:20270111",
+                b"DTSTART;TZID=Bad/Unknown:20270111T090000",
+            ),
+            self.data.replace(
+                b"END:VEVENT", b"RECURRENCE-ID;VALUE=DATE:20270111\r\nEND:VEVENT"
+            ),
+        ):
+            self.client.request.return_value = (200, bad, '"1"')
+            with (
+                patch(
+                    "agent_calendar.__main__.profile", return_value=dict(timezone="UTC")
+                ),
+                patch("agent_calendar.__main__.Client", return_value=self.client),
+            ):
+                with self.assertRaises(Problem):
+                    run(
+                        parser().parse_args(
+                            ["get", "--profile", "demo", "--uid", "third&party"]
+                        )
+                    )

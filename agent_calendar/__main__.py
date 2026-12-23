@@ -182,9 +182,9 @@ def run(args):
                 return dict(found=False, event=None), zone
             _, cal, etag = match
             components = cal.walk("VEVENT")
-            master = next(
-                (e for e in components if "RECURRENCE-ID" not in e), components[0]
-            )
+            masters = [e for e in components if "RECURRENCE-ID" not in e]
+            require(len(masters) == 1, "Нет однозначной основной записи серии.", 4)
+            master = masters[0]
             return dict(
                 found=True,
                 event=item(master, zone),

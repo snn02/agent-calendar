@@ -66,13 +66,7 @@ def parse(data):
         "Невозможно прочитать все события.",
         4,
     )
-    return cal
-
-
-def expand(data, start, end, zone, participant=None):
-    cal = parse(data)
-    rows = cal.walk("VEVENT")
-    for e in rows:
+    for e in cal.walk("VEVENT"):
         for field in ("DTSTART", "DTEND"):
             prop = e.get(field)
             if prop is not None and prop.params.get("TZID"):
@@ -81,6 +75,12 @@ def expand(data, start, end, zone, participant=None):
                     "Неизвестный часовой пояс события.",
                     4,
                 )
+    return cal
+
+
+def expand(data, start, end, zone, participant=None):
+    cal = parse(data)
+    rows = cal.walk("VEVENT")
     if any("RRULE" in e or "RDATE" in e or "RECURRENCE-ID" in e for e in rows):
         for e in rows:
             rule = e.get("RRULE", {})
