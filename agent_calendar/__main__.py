@@ -1,0 +1,279 @@
+import argparse
+import json
+import logging
+import re
+import sys
+import warnings
+from datetime import datetime, UTC, date, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from . import __version__, Problem, require
+from .profiles import setup, names, profile
+from .period import bounds
+from .schedule import instant, occupied, windows, intervals, categories, agenda
+from .dav import Client, resolve
+from .events import draft, create, readback, resource
+
+
+class Parser(argparse.ArgumentParser):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, allow_abbrev=False, **kwargs)
+
+    def error(self, message):
+        raise Problem("Проверьте параметры. Используйте --help для выбранной команды.")
+
+
+def parser():
+    p = Parser(
+        prog="agent-calendar",
+        description="CalDAV для Windows. Начните с profiles или setup.",
+        epilog="agent-calendar view week --profile demo --date 2027-01-11",
+    )
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for name, label in [
+        ("profiles", "Имена доступных подключений"),
+        ("setup", "Мастер нового подключения"),
+        ("check", "Проверить выбранный календарь"),
+        ("calendars", "Найти доступные календари"),
+        ("view", "Повестка дня, недели или месяца"),
+        ("list", "События за период"),
+        ("busy", "Занятость владельца или коллеги"),
+        ("free", "Общие свободные окна"),
+        ("add", "Проверить или создать событие"),
+        ("book", "Поставить в свободное окно"),
+        ("get", "Проверить своё событие по ключу"),
+        ("categories", "Интервалы по категориям для анализа"),
+    ]:
+        q = sub.add_parser(name, help=label, description=label)
+        q.add_argument(
+            "--json", action="store_true", help="JSON (по умолчанию, кроме view)"
+        )
+        if name == "setup":
+            q.add_argument(
+                "--from-profile", help="Выбрать другой календарь с тем же подключением"
+            )
+        if name in ("profiles", "setup"):
+            continue
+        q.add_argument("--profile", required=True, help="Имя из profiles")
+        if name == "get":
+            q.add_argument("--key", required=True)
+        if name == "view":
+            q.add_argument("view", choices=["day", "week", "month"])
+            q.add_argument("--date", help="YYYY-MM-DD, по умолчанию сегодня")
+        if name in ("list", "busy", "free", "book", "categories"):
+            q.add_argument(
+                "--from", dest="start", required=True, help="Дата или ISO со смещением"
+            )
+            q.add_argument(
+                "--to", dest="end", required=True, help="Исключительная граница"
+            )
+        if name in ("calendars", "busy"):
+            q.add_argument("--name", help="Имя или часть названия календаря")
+        if name in ("book", "free"):
+            q.add_argument(
+                "--with",
+                dest="people",
+                action="append",
+                default=[],
+                help="Имя коллеги, повторяемый",
+            )
+            q.add_argument("--hours", default="09:00-18:00")
+            q.add_argument(
+                "--weekdays", action="store_true", help="Только понедельник–пятница"
+            )
+            q.add_argument("--minutes", type=int, required=True)
+        if name in ("add", "book"):
+            q.add_argument(
+                "--input",
+                required=True,
+                choices=["-"],
+                help="Объект события из stdin UTF-8",
+            )
+            q.add_argument("--confirm", action="store_true", help="Разрешить запись")
+        if name == "book":
+            q.add_argument(
+                "--at", help="Начало из предпросмотра, обязательно с --confirm"
+            )
+    return p
+
+
+def unique(pairs):
+    require(len(pairs) == len(dict(pairs)), "Повторяющееся поле JSON.")
+    return dict(pairs)
+
+
+def payload():
+    require(not sys.stdin.isatty(), "Передайте JSON через канал stdin.")
+    data = sys.stdin.buffer.read(65537)
+    require(len(data) <= 65536, "Лимит JSON 64 КиБ.")
+    return json.loads(data.decode("utf-8-sig"), object_pairs_hook=unique)
+
+
+def run(args):
+    cmd = args.cmd
+    if cmd == "setup":
+        return setup(args.from_profile), UTC
+    if cmd == "profiles":
+        return {"profiles": names()}, UTC
+    p = profile(args.profile)
+    zone = ZoneInfo(p["timezone"])
+    if cmd == "view":
+        day = date.fromisoformat(args.date) if args.date else datetime.now(zone).date()
+        a, b = [t.astimezone(UTC) for t in bounds(day, args.view, p["timezone"])]
+    if hasattr(args, "start"):
+        a, b = instant(args.start, zone), instant(args.end, zone)
+        require(
+            a < b <= a + timedelta(days=367), "Проверьте границы периода (до 367 дней)."
+        )
+    if cmd in ("free", "book"):
+        require(len(args.people) <= 20, "До 20 календарей за один поиск.")
+        list(windows([], a, b, zone, args.hours, args.minutes, args.weekdays))
+    if cmd == "add":
+        data, event = draft(payload(), zone)
+        if not args.confirm:
+            return dict(preview=True, event=event), zone
+    if cmd == "book":
+        require(
+            not args.confirm or args.at, "Для записи укажите --at из предпросмотра."
+        )
+        at = instant(args.at, zone) if args.at else None
+        obj = payload()
+        duration = timedelta(minutes=args.minutes)
+        draft(obj, zone, (a, a + duration))
+    if cmd == "get":
+        require(re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", args.key))
+    client = Client(p)
+    cals = client.discover()
+    if cmd == "calendars":
+        return dict(
+            calendars=[
+                c["name"]
+                for c in cals
+                if not args.name or args.name.casefold() in c["name"].casefold()
+            ],
+            aliases=list(p["aliases"]),
+        ), zone
+    path = client.own(cals)
+    if cmd == "check":
+        return dict(connected=True, visible=len(cals), timezone=p["timezone"]), zone
+    if cmd == "get":
+        event = readback(
+            client, resource(path, "ac-" + args.key + "@agent-calendar"), zone
+        )
+        return dict(found=bool(event), event=event), zone
+    if cmd == "add":
+        return create(client, path, data, event, zone), zone
+    paths = [path]
+    if cmd == "busy" and args.name is not None:
+        paths = [resolve(cals, args.name, p["aliases"])]
+        require(
+            path not in paths,
+            "Это календарь владельца. Для своей занятости опустите --name.",
+            3,
+        )
+    if cmd in ("free", "book"):
+        paths = [resolve(cals, x, p["aliases"]) for x in args.people] + [path]
+        require(
+            len(set(paths)) == len(paths),
+            "Уточните коллег. Выбран повторяющийся или собственный календарь.",
+            3,
+        )
+        people = [
+            next(c["name"] for c in cals if c["path"] == target)
+            for target in paths[:-1]
+        ]
+    events = []
+    for target in dict.fromkeys(paths):
+        events.extend(client.read(target, a, b, zone))
+    result = dict(start=a, end=b, timezone=p["timezone"])
+    if cmd == "view" and not args.json:
+        return agenda(events, a, b, zone), zone
+    if cmd in ("view", "list"):
+        result["items"] = events
+    elif cmd == "categories":
+        result["items"] = categories(events, a, b)
+    elif cmd == "busy":
+        result["busy"] = intervals(occupied(events, a, b))
+    else:
+        if cmd == "book":
+            a = max(
+                a,
+                datetime.now(UTC).replace(second=0, microsecond=0)
+                + timedelta(minutes=1),
+            )
+        slots = list(
+            windows(events, a, b, zone, args.hours, args.minutes, args.weekdays)
+        )
+        if cmd == "free":
+            result["free"] = intervals(slots)
+        else:
+            require(slots, "Нет подходящего свободного окна.", 4)
+            start = at or slots[0][0]
+            require(
+                any(x <= start and start + duration <= y for x, y in slots),
+                "Окно недоступно. Запросите новый предпросмотр.",
+                4,
+            )
+            data, event = draft(obj, zone, (start, start + duration))
+            if args.confirm:
+                return create(client, path, data, event, zone), zone
+            return dict(preview=True, event=event, calendars=people), zone
+    return result, zone
+
+
+def main():
+    logging.disable()
+    warnings.filterwarnings("ignore")
+    import getpass
+
+    warnings.filterwarnings("error", category=getpass.GetPassWarning)
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8")
+    try:
+        p = parser()
+        if not sys.argv[1:]:
+            p.print_help()
+            return 0
+        flags = [
+            s.split("=", 1)[0]
+            for s in sys.argv[1:]
+            if s.startswith("--") and s.split("=", 1)[0] != "--with"
+        ]
+        require(len(flags) == len(set(flags)), "Параметр задан дважды.")
+        args = p.parse_args()
+        result, zone = run(args)
+        if isinstance(result, str):
+            print(
+                "".join(ch if ch.isprintable() or ch == "\n" else " " for ch in result)
+            )
+        else:
+            print(
+                json.dumps(
+                    result,
+                    ensure_ascii=False,
+                    default=lambda t: t.astimezone(zone).isoformat(),
+                )
+            )
+        return 0
+    except Problem as exc:
+        message, code = str(exc), exc.code
+    except KeyboardInterrupt:
+        message, code = "Операция прервана. Перед повтором записи проверьте get.", 130
+    except (ValueError, ZoneInfoNotFoundError, OverflowError):
+        message, code = (
+            "Проверьте даты, часовой пояс, JSON и формат данных календаря.",
+            2,
+        )
+    except Exception:
+        message, code = (
+            "Ошибка подключения или неполные данные. Проверьте check, доступ и период.",
+            4,
+        )
+    print(
+        json.dumps(dict(error=message, code=code), ensure_ascii=False), file=sys.stderr
+    )
+    return code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

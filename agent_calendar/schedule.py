@@ -1,0 +1,101 @@
+from datetime import datetime, timedelta, UTC, date
+from . import require
+from .events import stamp
+
+
+def instant(value, zone):
+    if len(value) == 10:
+        return stamp(date.fromisoformat(value), zone)
+    d = datetime.fromisoformat(value)
+    require(d.tzinfo and not d.microsecond, "Укажите дату или время со смещением UTC.")
+    return d.astimezone(UTC)
+
+
+def occupied(events, a, b):
+    result = []
+    for x, y in sorted(
+        (max(a, e["start"]), min(b, e["end"])) for e in events if e["busy"]
+    ):
+        if x >= y:
+            continue
+        if result and x <= result[-1][1]:
+            result[-1] = (result[-1][0], max(result[-1][1], y))
+        else:
+            result.append((x, y))
+    return result
+
+
+def windows(events, a, b, zone, hours, minutes, weekdays):
+    require(1 <= minutes <= 1440, "Длительность от 1 до 1440 минут.")
+    left, right = hours.split("-")
+    opening, closing = [datetime.strptime(s, "%H:%M").time() for s in (left, right)]
+    require(opening < closing, "Часы поиска должны быть в пределах одного дня.")
+    occupied_times = occupied(events, a, b)
+    day = a.astimezone(zone).date()
+    while day <= b.astimezone(zone).date():
+        if not weekdays or day.weekday() < 5:
+            start = max(a, stamp(datetime.combine(day, opening), zone))
+            end = min(b, stamp(datetime.combine(day, closing), zone))
+            for x, y in occupied_times + [(end, end)]:
+                if min(x, end) - start >= timedelta(minutes=minutes):
+                    yield start, min(x, end)
+                start = max(start, y)
+                if start >= end:
+                    break
+        day += timedelta(days=1)
+
+
+def intervals(pairs):
+    return [
+        {"start": s, "end": e, "minutes": (e - s).total_seconds() / 60}
+        for s, e in pairs
+    ]
+
+
+def categories(events, a, b):
+    result = []
+    for e in events:
+        start, end = max(a, e["start"]), min(b, e["end"])
+        if start < end:
+            result.append(
+                dict(
+                    category=e["category"] or None,
+                    project=e["project"] or None,
+                    start=start,
+                    end=end,
+                    seconds=int((end - start).total_seconds()),
+                    all_day=e["all_day"],
+                    busy=e["busy"],
+                )
+            )
+    return result
+
+
+def agenda(events, start, end, zone):
+    lines = []
+    day = start.astimezone(zone).date()
+    while day < end.astimezone(zone).date():
+        a, b = stamp(day, zone), stamp(day + timedelta(days=1), zone)
+        rows = []
+        for e in events:
+            if e["start"] >= b or (e["end"] <= a and e["start"] < a):
+                continue
+
+            def clock(t):
+                return t.astimezone(zone).strftime("%H:%M")
+
+            label = (
+                "весь день"
+                if e["all_day"]
+                else f"{clock(max(e['start'], a))}–{clock(e['end']) if e['end'] < b else '24:00'}"
+            )
+            details = " · ".join(filter(None, [e["category"], e["color"]]))
+            text = " ".join(e["summary"].split())
+            rows.append(f"  {label}  {text}" + (f"  [{details}]" if details else ""))
+        lines.append(
+            f"{day}  {('Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс')[day.weekday()]}"
+            + ("" if rows else "  —")
+        )
+        lines.extend(rows)
+        day += timedelta(days=1)
+    return "\n".join(lines)
