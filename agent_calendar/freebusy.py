@@ -83,10 +83,12 @@ def reply(data, uid, sender, target, start, end):
         UNKNOWN, 4,
     )
     data = value(row, C + "calendar-data")
-    # The parser silently keeps the last value of a repeated FBTYPE.
+    # The parser silently keeps only the last value of repeated parameters.
     for line in re.sub(r"\r?\n[ \t]", "", data).splitlines():
-        if line.strip().upper().startswith("FREEBUSY"):
-            require(line.upper().count("FBTYPE") <= 1, UNKNOWN, 4)
+        key = line.strip().upper()
+        if key.startswith(("FREEBUSY", "ATTENDEE", "ORGANIZER")):
+            for param in ("FBTYPE", "SCHEDULE-STATUS"):
+                require(len(re.findall(r";\s*" + param + r"\s*=", key)) <= 1, UNKNOWN, 4)
     cal = Calendar.from_ical(data)
     require(
         cal.name == "VCALENDAR" and not cal.errors and cal.get("METHOD") == "REPLY"

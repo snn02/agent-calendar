@@ -122,6 +122,8 @@ class FreeBusyTests(TestCase):
             (b"</response>", b'<error xmlns="DAV:"><need-privileges/></error></response>'),
             (b"ATTENDEE:", b"ATTENDEE;SCHEDULE-STATUS=3.7:"),
             (b"ORGANIZER:", b"ORGANIZER;SCHEDULE-STATUS=5.1:"),
+            (b"ATTENDEE:", b"ATTENDEE;SCHEDULE-STATUS=3.7;SCHEDULE-STATUS=2.0:"),
+            (b"ORGANIZER:", b"ORGANIZER;schedule-status=5.1;SCHEDULE-\r\n STATUS=2.0:"),
             (b"DTSTAMP:", b"X-STAMP:"),
             (b"VERSION:", b"X-VERSION:"),
             (b"PRODID:", b"X-PRODID:"),
