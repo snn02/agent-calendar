@@ -19,7 +19,18 @@ if (Test-Path build/wheels) { $offline = @('--no-index','--find-links','build/wh
 $deps = "$stage-deps"
 python -I -m pip install --disable-pip-version-check --quiet --only-binary=:all: --require-hashes --no-compile @offline --target $deps -r requirements.txt
 if ($LASTEXITCODE) {throw 'Dependencies failed'}
-Get-ChildItem -LiteralPath $deps | Where-Object Name -NotIn 'bin','Scripts' | Copy-Item -Destination $runtime -Recurse
+# Keep dependency metadata and licenses, but leave test suites and sample calendars in staging.
+foreach ($entry in (Get-ChildItem -LiteralPath $deps -Force)) {
+    if ($entry.Name -in 'bin','Scripts') { continue }
+    if ($entry.PSIsContainer -and $entry.Name -in 'icalendar','recurring_ical_events','win32ctypes') {
+        $package = New-Item -ItemType Directory -Path (Join-Path $runtime $entry.Name)
+        Get-ChildItem -LiteralPath $entry.FullName -Force |
+            Where-Object Name -NotIn 'tests','test' |
+            Copy-Item -Destination $package.FullName -Recurse
+    } else {
+        Copy-Item -LiteralPath $entry.FullName -Destination $runtime -Recurse
+    }
+}
 New-Item -ItemType Directory "$runtime/agent_calendar","$stage/skills/agent-calendar","$stage/examples" | Out-Null
 Copy-Item agent_calendar/__init__.py,agent_calendar/__main__.py,agent_calendar/changes.py,agent_calendar/meetings.py,agent_calendar/snapshots.py,agent_calendar/invitations.py,agent_calendar/availability.py,agent_calendar/freebusy.py,agent_calendar/display.py,agent_calendar/dav.py,agent_calendar/profiles.py,agent_calendar/period.py,agent_calendar/events.py,agent_calendar/schedule.py "$runtime/agent_calendar"
 Copy-Item tools/agent-calendar.cmd,tools/migrate_profile.py,README.md,SECURITY.md,install.ps1 $stage

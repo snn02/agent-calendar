@@ -23,7 +23,7 @@ class Distribution(TestCase):
             "runtime/agent_calendar/debug.py", "runtime/settings.json",
             "runtime/profiles/p-demo.JSON", "runtime/snapshots/record.bin",
             "runtime/key.PEM", "runtime/events.ics", "runtime/../other.py",
-            "runtime/PYTHON.EXE", "runtime/scripts/tool.exe", "notes.txt",
+            "runtime/icalendar/tests/unit.py", "runtime/PYTHON.EXE", "runtime/scripts/tool.exe", "notes.txt",
         ):
             with self.subTest(extra=extra), self.assertRaises(ValueError):
                 check_names([*manifest, extra])

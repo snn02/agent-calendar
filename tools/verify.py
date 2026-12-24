@@ -37,7 +37,7 @@ def check_names(names):
             or any(p in ("", ".", "..") or p.endswith((" ", ".")) for p in parts)
             or "\\" in name or ":" in name
             or parts[1] in ("agent_calendar", "bin", "scripts")
-            or any(p in ("profiles", "snapshots", "backups", ".env") for p in parts)
+            or any(p in ("profiles", "snapshots", "backups", ".env", "test", "tests") for p in parts)
             or parts[-1].endswith((
                 ".log", ".pyc", ".env", ".json", ".ics", ".key", ".pem", ".pfx",
                 ".sqlite", ".db", ".cmd", ".ps1", ".bat",
