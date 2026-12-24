@@ -182,7 +182,12 @@ def parser():
                 "--to", dest="end", required=True, help="Исключительная граница"
             )
         if name in ("calendars", "busy"):
-            q.add_argument("--name", help="Имя или часть названия календаря")
+            selector = q.add_mutually_exclusive_group() if name == "busy" else q
+            selector.add_argument("--name", help="Имя или часть названия календаря")
+            if name == "busy":
+                selector.add_argument(
+                    "--email", help="Запрос VFREEBUSY по точному адресу, до 31 дня"
+                )
         if name in ("book", "free", "conflicts"):
             q.add_argument(
                 "--also",
@@ -215,6 +220,13 @@ def parser():
                 action="append",
                 default=[],
                 help="Имя коллеги, повторяемый",
+            )
+            q.add_argument(
+                "--with-email",
+                dest="emails",
+                action="append",
+                default=[],
+                help="Запрос VFREEBUSY по точному адресу, повторяемый, до 31 дня",
             )
             q.add_argument("--hours", default="09:00-18:00")
             q.add_argument(
@@ -306,8 +318,15 @@ def run(args):
             timedelta(minutes=args.buffer_after),
         )
         blocks = list(excluded(args.exclude, a, b, zone))
-        require(len(args.people) <= 20, "До 20 календарей за один поиск.")
+        require(len(args.people) + len(args.emails) <= 20, "До 20 коллег за один поиск.")
         list(windows([], a, b, zone, args.hours, args.minutes, args.weekdays))
+    emails = getattr(args, "emails", [])
+    if cmd == "busy" and args.email is not None:
+        emails = [args.email]
+    if emails:
+        from .freebusy import validate as validate_targets
+
+        validate_targets(emails, a, b)
     if cmd == "add":
         data, event = draft(payload(), zone)
         if not args.confirm:
@@ -430,7 +449,7 @@ def run(args):
         return dict(found=bool(event), event=event), zone
     if cmd == "add":
         return create(client, path, data, event, zone), zone
-    paths = [path]
+    paths = [] if cmd == "busy" and emails else [path]
     if cmd == "busy" and args.name is not None:
         paths = [resolve(cals, args.name, p["aliases"])]
         require(
@@ -492,6 +511,11 @@ def run(args):
             if cmd == "conflicts":
                 rows = [dict(e, profile=args.profile) for e in rows]
             events.extend(rows)
+    if emails:
+        from .freebusy import collect as query_busy
+
+        for periods in query_busy(client, emails, left, right):
+            events.extend(periods)
     result = dict(start=a, end=b, timezone=p["timezone"])
     if cmd == "view" and not args.json:
         return agenda(events, a, b, zone), zone
@@ -528,7 +552,8 @@ def run(args):
             if args.confirm:
                 return create(client, path, data, event, zone), zone
             return dict(
-                preview=True, event=event, calendars=people, profiles=requested
+                preview=True, event=event, calendars=people, profiles=requested,
+                **({"email_count": len(emails)} if emails else {}),
             ), zone
     return result, zone
 
@@ -550,7 +575,7 @@ def main():
             s.split("=", 1)[0]
             for s in sys.argv[1:]
             if s.startswith("--")
-            and s.split("=", 1)[0] not in ("--with", "--also", "--exclude")
+            and s.split("=", 1)[0] not in ("--with", "--with-email", "--also", "--exclude")
         ]
         require(len(flags) == len(set(flags)), "Параметр задан дважды.")
         args = p.parse_args()

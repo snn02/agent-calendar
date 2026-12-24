@@ -43,7 +43,7 @@ def people(client, cals, owner, aliases, action, text):
 
 def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks):
     require(b - a <= timedelta(days=31, hours=1), "Сократите период до 31 дня.", 2)
-    require(args.people, "Укажите хотя бы одного коллегу через --with.")
+    require(args.people or args.emails, "Укажите коллегу через --with или --with-email.")
     columns = [dict(owner=True)]
     paths = [path]
     for name in args.people:
@@ -53,16 +53,28 @@ def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks)
         columns.append(
             dict(name=next(c["name"] for c in cals if c["path"] == selected))
         )
+    from .freebusy import collect
+
+    def flag(rows):
+        if rows is None:
+            return None
+        spans = occupied(padded(rows, before, after), a, b)
+        return [end for _, end in spans], spans
+
     flags = []
     for target in paths:
         try:
             rows = client.read(target, a - after, b + before, zone)
-            spans = occupied(padded(rows, before, after), a, b)
-            flags.append(([end for _, end in spans], spans))
+            flags.append(flag(rows))
         except (Problem, OSError, ValueError, KeyError, HTTPException, ParseError):
             if target == path:
                 raise
             flags.append(None)
+
+    responses = collect(client, args.emails, a - after, b + before, partial=True)
+    for index, rows in enumerate(responses, 1):
+        columns.append(dict(email_index=index))
+        flags.append(flag(rows))
 
     def state(pair, x, y):
         if pair is None:
