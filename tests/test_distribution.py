@@ -1,0 +1,29 @@
+"""Offline release checks. No access to user folders or calendars."""
+
+from pathlib import Path
+import runpy
+from unittest import TestCase
+
+
+verifier = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "verify.py"))
+check_names = verifier["check_names"]
+manifest = sorted(verifier["PROJECT"]) + ["runtime/python.exe", "runtime/tzdata/zones"]
+
+
+class Distribution(TestCase):
+    def test_complete(self):
+        check_names(manifest)
+        for missing in ("runtime/python.exe", "runtime/agent_calendar/freebusy.py",
+                        "skills/agent-calendar/scripts/calendar.html"):
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                check_names([name for name in manifest if name != missing])
+
+    def test_reject_user_data_and_extra_code(self):
+        for extra in (
+            "runtime/agent_calendar/debug.py", "runtime/settings.json",
+            "runtime/profiles/p-demo.JSON", "runtime/snapshots/record.bin",
+            "runtime/key.PEM", "runtime/events.ics", "runtime/../other.py",
+            "runtime/PYTHON.EXE", "runtime/scripts/tool.exe", "notes.txt",
+        ):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                check_names([*manifest, extra])

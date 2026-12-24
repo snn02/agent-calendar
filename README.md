@@ -8,7 +8,7 @@ Windows x64 CLI для календарей CalDAV. Показывает пов�
 
 ```powershell
 .\install.ps1 -WithSkill
-$cal = Join-Path $env:LOCALAPPDATA 'agent-calendar\bin\agent-calendar.cmd'
+$cal = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'agent-calendar\bin\agent-calendar.cmd'
 & $cal profiles
 & $cal setup
 ```
@@ -19,12 +19,16 @@ $cal = Join-Path $env:LOCALAPPDATA 'agent-calendar\bin\agent-calendar.cmd'
 
 CLI читает только собственные профили из `%LOCALAPPDATA%\agent-calendar\profiles`. Команда `setup --from-profile demo` использует подключение существующего локального профиля для выбора другого календаря.
 
+### Обновление с v0.2.0
+
+Сначала проверьте унаследованные профили по инструкции ниже. Затем закройте запущенные команды. Сохраните папки `%LOCALAPPDATA%\agent-calendar\bin` и `%USERPROFILE%\.agents\skills\agent-calendar` за пределами каталогов установки и обнаружения навыков. Оставьте `profiles` и `settings.json` на месте. Установщик не заменяет существующие каталоги. Запустите `.\install.ps1 -WithSkill` из новой распакованной папки. Проверьте `--version`, `profiles` и настроенные роли через `check`. Для отката отложите новую пару папок и верните прежнюю. Если выполняли перенос профилей, сохраните до завершения проверки распакованный архив с утилитой и подтверждения переноса.
+
 ### Переход на самостоятельные профили
 
 До замены клиента проверьте `profiles show --profile ИМЯ` в старой версии. В версии 0.1.0 используйте `profiles` и проверяйте перенесённое имя в предпросмотре. Для каждого подключения с `inherited=true` выполните из распакованного архива в PowerShell 7 следующие команды. Введите точное имя из старой версии. Сохраните прежний клиент и навык за пределами каталога навыков.
 
 ```powershell
-$old = Join-Path $env:LOCALAPPDATA 'agent-calendar\bin\runtime\python.exe'
+$old = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'agent-calendar\bin\runtime\python.exe'
 $name = Read-Host 'Имя переносимого профиля'
 $raw = & $old -I -B .\migrate_profile.py --profile $name
 if ($LASTEXITCODE) { throw 'Проверьте доступ и имя профиля' }
@@ -236,3 +240,8 @@ $id = ($raw | ConvertFrom-Json).id
 ### Проверка версий приглашения
 
 `meeting status` показывает `sequence` основной записи. Создание задаёт 0. При изменении организатором CLI повышает номер один раз и проверяет результат чтением. Если сервер вернул меньшую версию, результат считается неопределённым. Отмена выполняется условным DELETE. В предпросмотре отмены указан номер удаляемой записи. Новое сообщение CANCEL со своим номером и временем формирует сервер по [RFC 6638, раздел 3.2.5](https://www.rfc-editor.org/rfc/rfc6638.html#section-3.2.5). Подтверждённое удаление у организатора не гарантирует удаление у участника. Для внешнего ответа проверьте отдельно, дошло ли письмо REPLY и обработал ли его сервер.
+
+
+### Совместимость с Google Calendar
+
+Во внешнем тесте приглашение и перенос дошли, но принятый ответ у организатора остался в состоянии `NEEDS-ACTION`. После получения отмены у участника сохранялась активная копия. Сверяйте результат у обеих сторон. Не повторяйте рассылку автоматически. Причина расхождения пока не установлена. [Продолжение проверки в задаче #49](https://github.com/snn02/agent-calendar/issues/49).

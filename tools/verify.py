@@ -1,32 +1,68 @@
+"""Verify the Windows distribution against its staging tree and project manifest."""
+
 from pathlib import Path
 import sys
 import zipfile
 
-archive, root = sys.argv[1:]
-base = Path(root)
-with zipfile.ZipFile(archive) as z:
-    names = [item.filename for item in z.infolist() if not item.is_dir()]
-    expected = {f.relative_to(base).as_posix() for f in base.rglob("*") if f.is_file()}
-    if len(set(names)) != len(names) or set(names) != expected or z.testzip():
-        raise ValueError("archive contents")
+
+PROJECT = {
+    "agent-calendar.cmd",
+    "README.md",
+    "SECURITY.md",
+    "install.ps1",
+    "migrate_profile.py",
+    "examples/event.json",
+    "skills/agent-calendar/SKILL.md",
+    "skills/agent-calendar/scripts/render.py",
+    "skills/agent-calendar/scripts/calendar.html",
+}
+MODULES = {
+    "__init__", "__main__", "availability", "changes", "dav", "display",
+    "events", "freebusy", "invitations", "meetings", "period", "profiles",
+    "schedule", "snapshots",
+}
+PROJECT.update("runtime/agent_calendar/" + name + ".py" for name in MODULES)
+
+
+def check_names(names):
+    folded = {name.casefold() for name in names}
+    if len(folded) != len(names) or not PROJECT.union({"runtime/python.exe"}) <= set(names):
+        raise ValueError("missing or duplicate files")
     for name in names:
+        if name in PROJECT:
+            continue
+        parts = name.casefold().split("/")
         if (
-            name.endswith((".log", ".pyc", ".env"))
-            or name.startswith(("runtime/bin/", "runtime/Scripts/"))
-            or name
-            not in {
-                "agent-calendar.cmd",
-                "README.md",
-                "SECURITY.md",
-                "install.ps1",
-                "migrate_profile.py",
-                "examples/event.json",
-                "skills/agent-calendar/SKILL.md",
-                "skills/agent-calendar/scripts/render.py",
-                "skills/agent-calendar/scripts/calendar.html",
-            }
-            and not name.startswith("runtime/")
+            not name.startswith("runtime/")
+            or any(p in ("", ".", "..") or p.endswith((" ", ".")) for p in parts)
+            or "\\" in name or ":" in name
+            or parts[1] in ("agent_calendar", "bin", "scripts")
+            or any(p in ("profiles", "snapshots", "backups", ".env") for p in parts)
+            or parts[-1].endswith((
+                ".log", ".pyc", ".env", ".json", ".ics", ".key", ".pem", ".pfx",
+                ".sqlite", ".db", ".cmd", ".ps1", ".bat",
+            ))
         ):
-            raise ValueError("unexpected file")
-        if z.read(name) != (base / name).read_bytes():
-            raise ValueError("archive mismatch")
+            raise ValueError("unexpected runtime file")
+
+
+def verify(archive, root):
+    base = Path(root)
+    with zipfile.ZipFile(archive) as z:
+        names = z.namelist()
+        check_names(names)
+        expected = set()
+        for file in base.rglob("*"):
+            if file.is_symlink() or file.is_junction():
+                raise ValueError("link in staging tree")
+            if file.is_file():
+                expected.add(file.relative_to(base).as_posix())
+        if set(names) != expected or z.testzip():
+            raise ValueError("archive contents")
+        for name in names:
+            if z.read(name) != (base / name).read_bytes():
+                raise ValueError("archive mismatch")
+
+
+if __name__ == "__main__":
+    verify(*sys.argv[1:])
