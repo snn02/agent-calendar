@@ -104,7 +104,7 @@ class Client:
         headers["Authorization"] = "Basic " + auth
         if body:
             headers["Content-Type"] = (
-                "text/calendar" if method == "PUT" else "application/xml"
+                "text/calendar" if method in ("PUT", "POST") else "application/xml"
             ) + "; charset=utf-8"
         conn = http.client.HTTPSConnection(
             self.base.hostname, self.base.port, timeout=20, context=self.ctx
