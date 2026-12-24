@@ -232,6 +232,27 @@ class Counter(TestCase):
             reserve.assert_not_called()
         self.server.data.assert_not_called()
 
+    def test_smtp_credential_and_comment_binding(self):
+        profile = dict(MAIL, mode="full", credential_targets={"smtp": "smtp-only"})
+        del profile["credential_target"]
+        self.local.write_text(json.dumps(profile))
+        request = dict(ARGS, comment="Можно начать позже?")
+        body = dict(request, confirmation=self.call(request)["confirmation"])
+        self.call(body, True)
+        self.auth.assert_called_once_with({"credential_target": "smtp-only"})
+        self.assertEqual(self.outgoing()["COMMENT"], request["comment"])
+        self.assertTrue(self.smtp.call_args.kwargs["context"].check_hostname)
+
+    def test_no_retry_after_unknown_when_etag_changes(self):
+        self.server.data.return_value = (252, b"private")
+        with self.assertRaises(Problem) as failure:
+            self.call(self.ready(), True)
+        self.assertEqual(failure.exception.code, 5)
+        self.event(DATA, '"refreshed"')
+        with self.assertRaises(Problem):
+            self.call(self.ready(), True)
+        self.server.data.assert_called_once()
+
     def test_recipient_rejected(self):
         self.server.rcpt.return_value = (550, b"private")
         with self.assertRaises(Problem) as failure:
