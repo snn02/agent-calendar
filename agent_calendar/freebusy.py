@@ -69,7 +69,12 @@ def value(node, tag):
 
 def reply(data, uid, sender, target, start, end):
     root = fromstring(data, forbid_dtd=True)
-    require(root.tag == C + "schedule-response", UNKNOWN, 4)
+    require(
+        root.tag == C + "schedule-response"
+        and root.find(".//" + D + "error") is None
+        and root.find(".//" + C + "error") is None,
+        UNKNOWN, 4,
+    )
     row = single(root, C + "response")
     recipient = value(single(row, C + "recipient"), D + "href")
     require(
@@ -85,6 +90,8 @@ def reply(data, uid, sender, target, start, end):
     cal = Calendar.from_ical(data)
     require(
         cal.name == "VCALENDAR" and not cal.errors and cal.get("METHOD") == "REPLY"
+        and cal.get("VERSION") == "2.0"
+        and isinstance(cal.get("PRODID"), str) and cal["PRODID"].strip()
         and len(cal.subcomponents) == 1,
         UNKNOWN, 4,
     )
@@ -93,13 +100,19 @@ def reply(data, uid, sender, target, start, end):
         item.name == "VFREEBUSY" and not item.errors and not item.subcomponents
         and not any(k in item for k in ("RRULE", "RDATE", "EXDATE", "RECURRENCE-ID"))
         and item.get("UID") == uid
+        and item.decoded("DTSTAMP").utcoffset() == timedelta()
         and item.decoded("DTSTART") == start and item.decoded("DTEND") == end
         and str(item.get("REQUEST-STATUS", "2.0")).partition(";")[0] == "2.0",
         UNKNOWN, 4,
     )
     for field, expected in (("ORGANIZER", sender), ("ATTENDEE", target)):
-        actual = str(item.get(field))
-        require(actual.isascii() and actual.lower() == expected.lower(), UNKNOWN, 4)
+        actual = item[field]
+        require(
+            isinstance(actual, str) and actual.isascii()
+            and actual.lower() == expected.lower()
+            and actual.params.get("SCHEDULE-STATUS", "2.0") == "2.0",
+            UNKNOWN, 4,
+        )
     periods = item.get("FREEBUSY", [])
     result = []
     for period in periods if isinstance(periods, list) else [periods]:

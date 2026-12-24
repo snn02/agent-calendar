@@ -116,6 +116,28 @@ class FreeBusyTests(TestCase):
                 self.assertEqual(failure.exception.code, 4)
                 self.assertNotIn("example", str(failure.exception))
 
+    @patch("agent_calendar.__main__.create")
+    def test_contradictions_never_open_a_slot(self, create):
+        for old, new in [
+            (b"</response>", b'<error xmlns="DAV:"><need-privileges/></error></response>'),
+            (b"ATTENDEE:", b"ATTENDEE;SCHEDULE-STATUS=3.7:"),
+            (b"ORGANIZER:", b"ORGANIZER;SCHEDULE-STATUS=5.1:"),
+            (b"DTSTAMP:", b"X-STAMP:"),
+            (b"VERSION:", b"X-VERSION:"),
+            (b"PRODID:", b"X-PRODID:"),
+        ]:
+            with self.subTest(field=old):
+                self.cl.request.side_effect = lambda m, p, body: (
+                    200, response(body, "").replace(old, new), None
+                )
+                got = self.call("availability" + OPTIONS)
+                self.assertFalse(got["complete"])
+                self.assertEqual(got["slots"][0]["states"], ["free", "unknown"])
+                self.assertFalse(any(slot["all_free"] for slot in got["slots"]))
+                with self.assertRaises(Problem):
+                    self.call("book" + OPTIONS + " --input - --confirm --at 2030-01-11T09:00:00Z")
+        create.assert_not_called()
+
     def test_outbox_gates(self):
         for key, prop, value in [
             ("/user/", C + "schedule-outbox-URL", href("https://other.invalid/out/")),
