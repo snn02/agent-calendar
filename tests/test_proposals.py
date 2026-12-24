@@ -212,6 +212,54 @@ class Counter(TestCase):
             self.call(self.ready(), True)
         self.smtp.assert_not_called()
 
+    def test_ambiguous_participant(self):
+        for param in ("PARTSTAT=DELEGATED,ACCEPTED", "PARTSTAT=UNKNOWN",
+                      "SCHEDULE-AGENT=NONE,SERVER", "SCHEDULE-AGENT=OTHER"):
+            self.event(DATA.replace("PARTSTAT=ACCEPTED", param))
+            with self.subTest(param=param), self.assertRaises(Problem):
+                self.call()
+        self.smtp.assert_not_called()
+
+    def test_repeated_parameters_in_fetched_resource(self):
+        from xml.etree.ElementTree import Element
+        from agent_calendar.dav import C
+
+        del self.cl.lookup
+        field = Element("data")
+        field.text = DATA
+        self.cl.query = Mock(return_value=[("/events/test.ics", {C + "calendar-data": field})])
+        # REPORT can be benign while the resource fetched for confirmation differs.
+        self.cl.request.return_value = (200, DATA.encode(), '"1"')
+        approved = self.ready()
+        for param in ("PARTSTAT=DELEGATED;partstat=ACCEPTED",
+                      "SCHEDULE-AGENT=NONE;SCHEDULE-\r\n AGENT=SERVER"):
+            raw = DATA.replace("PARTSTAT=ACCEPTED", param).encode()
+            self.cl.request.return_value = (200, raw, '"1"')
+            with self.subTest(param=param), self.assertRaises(Problem):
+                self.call(approved, True)
+        self.smtp.assert_not_called()
+
+    def test_require_exact_series_times(self):
+        for field in ("RDATE;VALUE=DATE:20300114", "RDATE;TZID=Bad/Time:20300114T120000",
+                      "RDATE:20300114T090000", "EXDATE;VALUE=DATE:20300114",
+                      "EXDATE:20300114T090000", "DTEND:20300107T130000"):
+            if field.startswith("RDATE"):
+                raw = DATA.replace("RRULE:FREQ=WEEKLY;COUNT=4", field)
+            elif field.startswith("EXDATE"):
+                raw = DATA.replace("EXDATE;TZID=Europe/Moscow:20300121T120000", field)
+            else:
+                raw = DATA.replace("DTEND;TZID=Europe/Moscow:20300107T130000", field)
+            self.event(raw)
+            rid = "2030-01-14T00:00:00+03:00" if field.startswith("RDATE;VALUE") else ARGS["recurrence_id"]
+            with self.subTest(field=field), self.assertRaises(Problem):
+                self.call(dict(ARGS, recurrence_id=rid))
+        self.smtp.assert_not_called()
+
+    def test_explicit_zoned_date(self):
+        self.event(DATA.replace("RRULE:FREQ=WEEKLY;COUNT=4", "RDATE;TZID=Europe/Moscow:20300114T120000"))
+        self.assertTrue(self.call()["preview"])
+        self.smtp.assert_not_called()
+
     def test_ambiguous_status(self):
         for state in ("STATUS:CANCELLED\nSTATUS:CONFIRMED", "STATUS:UNKNOWN"):
             for data in (

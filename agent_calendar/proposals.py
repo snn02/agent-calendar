@@ -87,6 +87,31 @@ def active(item):
     return isinstance(status, str) and status.upper() in ("CONFIRMED", "TENTATIVE")
 
 
+def validate_source(data):
+    # Repeated parameters are lost during iCalendar parsing. Check the actual GET
+    # bytes before interpreting permissions, recurrence scope and time zones.
+    for line in re.sub(rb"\r?\n[ \t]", b"", data).splitlines():
+        field = line.split(b";", 1)[0].strip().upper()
+        if field in {b"ATTENDEE", b"ORGANIZER", b"DTSTART", b"DTEND", b"RDATE",
+                     b"EXDATE", b"RECURRENCE-ID"}:
+            names = re.findall(rb";[ \t]*([A-Z-]+)[ \t]*=", line.upper())
+            for key in (b"PARTSTAT", b"SCHEDULE-AGENT", b"CUTYPE", b"EMAIL", b"TZID",
+                        b"VALUE", b"RANGE"):
+                require(names.count(key) <= 1, INVALID, 4)
+
+
+def check_dates(event):
+    for name in ("DTSTART", "DTEND", "RECURRENCE-ID"):
+        if name in event:
+            utc(event.decoded(name))
+    for name in ("RDATE", "EXDATE"):
+        groups = event.get(name, [])
+        for group in groups if isinstance(groups, list) else [groups]:
+            require(group.dts, INVALID, 4)
+            for value in group.dts:
+                utc(value.dt)
+
+
 def instance(cal, uid, rid):
     rows = cal.walk("VEVENT")
     require("METHOD" not in cal and all(e.get("UID") == uid for e in rows), INVALID, 4)
@@ -99,11 +124,12 @@ def instance(cal, uid, rid):
         and "EXRULE" not in master,
         INVALID, 4,
     )
-    utc(master.start)
+    check_dates(master)
     exceptions = {}
     for row in rows:
         if row is master:
             continue
+        check_dates(row)
         key = utc(row.decoded("RECURRENCE-ID"))
         require(
             key not in exceptions and "RANGE" not in row["RECURRENCE-ID"].params
@@ -152,12 +178,15 @@ def identity(client, path, sender, organizer, master, item):
         require(len(own) == 1 and str(own[0]).lower() == sender.lower(), IDENTITY, 3)
         for person in (org, own[0]):
             params = person.params
+            state = params.get("PARTSTAT", "NEEDS-ACTION")
+            agent = params.get("SCHEDULE-AGENT", "SERVER")
             require(
                 not {"SENT-BY", "DELEGATED-TO", "DELEGATED-FROM", "MEMBER"}.intersection(params)
-                and str(params.get("PARTSTAT", "")).upper() != "DELEGATED"
+                and isinstance(state, str)
+                and state.upper() in ("NEEDS-ACTION", "ACCEPTED", "TENTATIVE", "DECLINED")
                 and str(params.get("CUTYPE", "INDIVIDUAL")).upper() == "INDIVIDUAL"
                 and str(params.get("EMAIL", person[7:])).lower() == person[7:].lower()
-                and str(params.get("SCHEDULE-AGENT", "SERVER")).upper() != "NONE",
+                and isinstance(agent, str) and agent.upper() in ("SERVER", "CLIENT"),
                 IDENTITY, 3,
             )
 
@@ -270,7 +299,7 @@ def propose(client, path, profile, obj, confirm):
     organizer = mailbox(obj["organizer"])
     config = account(obj["mail_account"])
     sender = mailbox(config["sender"])
-    found = client.lookup(path, uid)
+    found = client.lookup(path, uid, validate_source=validate_source)
     require(found, "Встреча не найдена.", 4)
     url, cal, etag = found
     require(strong(etag), "Нужен сильный ETag.", 4)
