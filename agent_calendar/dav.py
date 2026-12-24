@@ -213,7 +213,7 @@ class Client:
             require(len(events) <= 20000, "Сократите период.", 4)
         return sorted(events, key=lambda e: e["start"])
 
-    def lookup(self, path, uid):
+    def lookup(self, path, uid, *, validate_source=None):
         """Use a server-side filter then compare UID exactly, never use UID as a path."""
         from xml.sax.saxutils import escape
         from .events import parse
@@ -257,6 +257,8 @@ class Client:
         url = matches[0]
         status, data, etag = self.request("GET", url)
         require(status == 200, "Событие недоступно. Повторите поиск.", 4)
+        if validate_source is not None:
+            validate_source(data)
         cal = parse(data)
         require(
             all(str(e.get("UID", "")) == uid for e in cal.walk("VEVENT")),

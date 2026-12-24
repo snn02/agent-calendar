@@ -47,7 +47,7 @@ def parser():
         ("profiles", "Локальные профили agent-calendar"),
         ("setup", "Мастер нового подключения"),
         ("check", "Проверить выбранный календарь"),
-        ("meeting", "Права, статусы и управление встречами организатора"),
+        ("meeting", "Встречи организатора и предложение времени участником"),
         ("calendars", "Найти доступные календари"),
         ("people", "Поиск по видимым календарям и адреса их владельцев"),
         ("availability", "Матрица занятости по интервалам"),
@@ -106,17 +106,18 @@ def parser():
         if name == "meeting":
             q.add_argument(
                 "action",
-                choices=("capabilities", "status", "create", "update", "cancel"),
+                choices=("capabilities", "status", "create", "update", "cancel", "propose"),
+                help="propose — предложить время экземпляра по UID и RECURRENCE-ID через iMIP",
             )
             q.add_argument(
                 "--input",
                 choices=["-"],
-                help="JSON через stdin для create, update, cancel",
+                help="JSON через stdin для create, update, cancel, propose",
             )
             q.add_argument(
                 "--confirm-notifications",
                 action="store_true",
-                help="Разрешить запись с рассылкой при совпадении confirmation",
+                help="Разрешить отправку при совпадении confirmation",
             )
             q.add_argument("--uid", help="UID встречи для status")
         if name == "get":
@@ -271,7 +272,7 @@ def run(args):
     if cmd == "profiles":
         return manage(args), UTC
     if cmd == "meeting":
-        writing = args.action in ("create", "update", "cancel")
+        writing = args.action in ("create", "update", "cancel", "propose")
         require(
             writing == (args.input == "-")
             and (writing or not args.confirm_notifications),
@@ -413,6 +414,10 @@ def run(args):
             return meetings.capabilities(client, path)[0], zone
         if args.action == "status":
             return meetings.status(client, path, args.uid), zone
+        if args.action == "propose":
+            from .proposals import propose
+
+            return propose(client, path, args.profile, payload(), args.confirm_notifications), zone
         from .invitations import write
 
         return write(
