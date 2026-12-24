@@ -82,6 +82,11 @@ def utc(dt):
     return dt.astimezone(UTC)
 
 
+def active(item):
+    status = item.get("STATUS", "CONFIRMED")
+    return isinstance(status, str) and status.upper() in ("CONFIRMED", "TENTATIVE")
+
+
 def instance(cal, uid, rid):
     rows = cal.walk("VEVENT")
     require("METHOD" not in cal and all(e.get("UID") == uid for e in rows), INVALID, 4)
@@ -90,7 +95,7 @@ def instance(cal, uid, rid):
     master = masters[0]
     require(
         ("RRULE" in master or "RDATE" in master)
-        and str(master.get("STATUS", "")).upper() != "CANCELLED"
+        and active(master)
         and "EXRULE" not in master,
         INVALID, 4,
     )
@@ -119,7 +124,7 @@ def instance(cal, uid, rid):
     ]
     require(len(matches) == 1, INVALID, 4)
     item = exceptions.get(rid, master)
-    require(str(item.get("STATUS", "")).upper() != "CANCELLED", INVALID, 4)
+    require(active(item), INVALID, 4)
     if item is master:
         start, end = rid, matches[0]["end"]
     else:
@@ -227,7 +232,7 @@ def transmit(config, target, payload, key):
             code, _ = client.mail(config["sender"])
             require(code == 250, "SMTP не принял отправителя.", 4)
             code, _ = client.rcpt(target)
-            require(code in (250, 251), "SMTP не принял организатора.", 4)
+            require(code == 250, "SMTP не подтвердил точного получателя без переадресации.", 4)
         except (OSError, smtplib.SMTPException):
             raise Problem("Ошибка подключения SMTP с TLS или входа. COUNTER не передан.", 4) from None
         reserve(key)

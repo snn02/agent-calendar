@@ -212,6 +212,26 @@ class Counter(TestCase):
             self.call(self.ready(), True)
         self.smtp.assert_not_called()
 
+    def test_ambiguous_status(self):
+        for state in ("STATUS:CANCELLED\nSTATUS:CONFIRMED", "STATUS:UNKNOWN"):
+            for data in (
+                DATA.replace("SEQUENCE:3", state),
+                DATA.replace("END:VCALENDAR", EXCEPTION.replace("SUMMARY:Moved", state)
+                             + "END:VCALENDAR"),
+            ):
+                self.event(data)
+                with self.assertRaises(Problem):
+                    self.call()
+        self.smtp.assert_not_called()
+
+    def test_no_forwarding(self):
+        self.server.rcpt.return_value = (251, b"forwarded")
+        with patch.object(p, "reserve") as reserve:
+            with self.assertRaises(Problem):
+                self.call(self.ready(), True)
+            reserve.assert_not_called()
+        self.server.data.assert_not_called()
+
     def test_recipient_rejected(self):
         self.server.rcpt.return_value = (550, b"private")
         with self.assertRaises(Problem) as failure:
