@@ -46,7 +46,7 @@ def render(data, view, focus):
         .replace(">", "\\u003e")
         .replace("&", "\\u0026")
     )
-    tpl = Path(__file__).with_name("calendar.html").read_text("utf8")
+    tpl = (Path(__file__).resolve().parents[1] / "assets" / "calendar.html").read_text("utf8")
     if tpl.count("__CALENDAR_DATA__") != 1:
         raise ValueError()
     result = tpl.replace("__CALENDAR_DATA__", raw)

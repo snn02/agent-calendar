@@ -14,8 +14,15 @@ Copy-Item -LiteralPath $runtime,"$PSScriptRoot/agent-calendar.cmd" -Destination 
 if ($LASTEXITCODE) {throw 'Installed command failed'}
 if ($WithSkill) {
     New-Item -ItemType Directory -Path $skill | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot/skills/agent-calendar/SKILL.md" -Destination $skill
-    New-Item -ItemType Directory -Path "$skill/scripts" | Out-Null
-    Copy-Item -LiteralPath "$PSScriptRoot/skills/agent-calendar/scripts/render.py","$PSScriptRoot/skills/agent-calendar/scripts/calendar.html" -Destination "$skill/scripts"
+    New-Item -ItemType Directory -Path "$skill/scripts","$skill/assets","$skill/references" | Out-Null
+    $skillFiles = @(
+        'SKILL.md', 'scripts/render.py', 'assets/calendar.html',
+        'references/availability.md', 'references/display.md', 'references/events.md',
+        'references/history.md', 'references/meetings.md', 'references/profiles.md',
+        'references/propose.md', 'references/read.md'
+    )
+    foreach ($relative in $skillFiles) {
+        Copy-Item -LiteralPath "$PSScriptRoot/skills/agent-calendar/$relative" -Destination "$skill/$relative"
+    }
 }
 Write-Output "$dest/agent-calendar.cmd"
