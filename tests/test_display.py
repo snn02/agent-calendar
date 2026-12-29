@@ -95,6 +95,14 @@ class Display(TestCase):
         with self.assertRaises(ValueError):
             renderer["render"](data, "day", "2029-01-01")
 
+    def test_render_modes_load_packaged_template(self):
+        data = example()
+        for mode in ("day", "week", "month"):
+            with self.subTest(mode=mode):
+                output = renderer["render"](data, mode, data["today"])
+                embedded, _ = json.JSONDecoder().raw_decode(output.split("const data=", 1)[1])
+                self.assertEqual(embedded, dict(data, view=mode, focus=data["today"]))
+
     def test_limited_period(self):
         with self.assertRaises(Problem):
             collect(

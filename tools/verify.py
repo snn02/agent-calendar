@@ -14,7 +14,15 @@ PROJECT = {
     "examples/event.json",
     "skills/agent-calendar/SKILL.md",
     "skills/agent-calendar/scripts/render.py",
-    "skills/agent-calendar/scripts/calendar.html",
+    "skills/agent-calendar/assets/calendar.html",
+    "skills/agent-calendar/references/availability.md",
+    "skills/agent-calendar/references/display.md",
+    "skills/agent-calendar/references/events.md",
+    "skills/agent-calendar/references/history.md",
+    "skills/agent-calendar/references/meetings.md",
+    "skills/agent-calendar/references/profiles.md",
+    "skills/agent-calendar/references/propose.md",
+    "skills/agent-calendar/references/read.md",
 }
 MODULES = {
     "__init__", "__main__", "availability", "changes", "dav", "display",
