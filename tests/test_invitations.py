@@ -49,7 +49,7 @@ class Invitations(TestCase):
 
         cl.request = Mock(side_effect=server)
         cl.lookup = Mock(
-            side_effect=lambda path, uid: (
+            side_effect=lambda path, uid, **kwargs: (
                 ("/events/ac-demo.ics", parse(self.data), self.version)
                 if self.data
                 else None

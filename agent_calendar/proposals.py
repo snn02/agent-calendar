@@ -118,6 +118,13 @@ def instance(cal, uid, rid):
     masters = [e for e in rows if "RECURRENCE-ID" not in e]
     require(len(masters) == 1, INVALID, 4)
     master = masters[0]
+    if rid is None:
+        require(len(rows) == 1 and active(master)
+                and not {"RRULE", "RDATE", "EXRULE", "EXDATE"}.intersection(master),
+                "Для серии нужен исходный recurrence_id.", 4)
+        start, end = utc(master.start), utc(master.end)
+        require(start < end, INVALID, 4)
+        return master, master, start, end
     require(
         ("RRULE" in master or "RDATE" in master)
         and active(master)
@@ -203,7 +210,7 @@ def message(plan, master):
         event.add(key, plan[key])
     rid = plan["recurrence_id"]
     tzid = master["DTSTART"].params.get("TZID")
-    if tzid:
+    if rid is not None and tzid:
         require(isinstance(tzid, str) and tzid.isprintable() and len(tzid) <= 128, INVALID, 4)
         local = rid.astimezone(master.start.tzinfo)
         zone = Timezone.from_tzinfo(
@@ -212,7 +219,7 @@ def message(plan, master):
         )
         cal.add_component(zone)
         event.add("recurrence-id", local, parameters={"TZID": tzid})
-    else:
+    elif rid is not None:
         event.add("recurrence-id", rid)
     event.add("dtstart", plan["start"])
     event.add("dtend", plan["end"])
@@ -227,7 +234,10 @@ def message(plan, master):
     seen, = check.walk("VEVENT")
     require(
         check.get("METHOD") == "COUNTER" and not any(e.errors for e in check.walk())
-        and seen["UID"] == plan["uid"] and utc(seen.decoded("RECURRENCE-ID")) == rid
+        and seen["UID"] == plan["uid"] and (
+            ("RECURRENCE-ID" not in seen) if rid is None
+            else utc(seen.decoded("RECURRENCE-ID")) == rid
+        )
         and revision(seen) == plan["sequence"] and utc(seen.start) == plan["start"]
         and utc(seen.end) == plan["end"] and not seen.subcomponents
         and not {"RRULE", "RDATE", "EXDATE"}.intersection(seen)
@@ -285,14 +295,15 @@ def transmit(config, target, payload, key):
 
 def propose(client, path, profile, obj, confirm):
     allow_write(client.p)
-    keys = {"uid", "recurrence_id", "start", "end", "organizer", "mail_account"}
+    keys = {"uid", "start", "end", "organizer", "mail_account"}
     require(isinstance(obj, dict) and keys <= obj.keys()
-            and not obj.keys() - keys - {"comment"} - ({"confirmation"} if confirm else set()),
-            "Нужны uid, recurrence_id, start, end, organizer и mail_account.")
+            and not obj.keys() - keys - {"comment", "recurrence_id"} - ({"confirmation"} if confirm else set()),
+            "Нужны uid, start, end, organizer и mail_account. Для серии укажите recurrence_id.")
     require(not confirm or isinstance(obj.get("confirmation"), str), "Нужен confirmation.")
     uid = obj["uid"]
     require(isinstance(uid, str) and uid.strip() and uid.isprintable() and len(uid) <= 1024)
-    rid, start, end = (moment(obj[k]) for k in ("recurrence_id", "start", "end"))
+    rid = moment(obj["recurrence_id"]) if "recurrence_id" in obj else None
+    start, end = (moment(obj[k]) for k in ("start", "end"))
     require(start < end and start > datetime.now(UTC), "Укажите будущий интервал.")
     comment = obj.get("comment", "")
     require(isinstance(comment, str) and len(comment) <= 512 and (not comment or comment.isprintable()))

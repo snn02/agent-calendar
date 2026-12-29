@@ -134,9 +134,11 @@ def write(client, path, profile, zone, op, obj, confirm):
             "description",
             "organizer",
             "attendees",
+            "recurrence",
+            "optional",
         },
-        "update": {"uid", "changes"},
-        "cancel": {"uid"},
+        "update": {"uid", "changes", "scope", "recurrence_id"},
+        "cancel": {"uid", "scope", "recurrence_id"},
     }[op]
     require(
         not obj.keys() - fields - ({"confirmation"} if confirm else set()),
@@ -144,6 +146,9 @@ def write(client, path, profile, zone, op, obj, confirm):
     )
     caps, known = capabilities(client, path)
     require(caps["can_" + op], "Нет подтверждённых прав организатора.", 3)
+    from . import series
+
+    context = {}
     etag = None
     before = None
     if op == "create":
@@ -158,7 +163,7 @@ def write(client, path, profile, zone, op, obj, confirm):
             {
                 k: v
                 for k, v in obj.items()
-                if k not in ("attendees", "organizer", "confirmation")
+                if k not in ("attendees", "organizer", "confirmation", "recurrence", "optional")
             },
             zone,
         )
@@ -166,6 +171,10 @@ def write(client, path, profile, zone, op, obj, confirm):
         event = single(cal)
         event.add("sequence", 0)
         event.add("organizer", org)
+        optional = obj.get("optional", [])
+        require(isinstance(optional, list) and all(
+            isinstance(a, str) and a in members for a in optional
+        ) and len(set(optional)) == len(optional), "Проверьте необязательных участников.")
         for mail in members:
             address = mailbox(mail)
             require(
@@ -178,9 +187,12 @@ def write(client, path, profile, zone, op, obj, confirm):
                 parameters={
                     "PARTSTAT": "NEEDS-ACTION",
                     "RSVP": "TRUE",
-                    "ROLE": "REQ-PARTICIPANT",
+                    "ROLE": "OPT-PARTICIPANT" if mail in optional else "REQ-PARTICIPANT",
                 },
             )
+        if "recurrence" in obj:
+            series.create(event, obj["recurrence"], zone)
+            context = dict(scope="series", result=series.metadata(cal, event))
         uid = str(event["UID"])
         url = resource(path, uid)
         require(
@@ -195,14 +207,26 @@ def write(client, path, profile, zone, op, obj, confirm):
             isinstance(uid, str) and uid and len(uid) <= 1024 and uid.isprintable(),
             "Укажите UID.",
         )
-        found = client.lookup(path, uid)
+        if "scope" in obj or "recurrence_id" in obj:
+            from .proposals import validate_source
+            found = client.lookup(path, uid, validate_source=validate_source)
+        else:
+            found = client.lookup(path, uid)
         require(found, "Встреча не найдена.", 4)
         url, cal, etag = found
         require(strong(etag), "Нужен сильный ETag.", 4)
         condition = {"If-Match": etag}
-        event = single(cal)
-        before = snapshot(event, zone)
-        if op == "update":
+        if "scope" in obj or "recurrence_id" in obj:
+            if op == "cancel" and obj.get("scope") != "series":
+                require(caps["can_update"], "Нет прав на изменение серии.", 3)
+            event, before, context = series.edit(cal, obj, op, zone, known)
+        else:
+            require(not any("RRULE" in e or "RDATE" in e or "RECURRENCE-ID" in e
+                            for e in cal.walk("VEVENT")),
+                    "Для серии укажите scope — instance, future или series.", 4)
+            event = single(cal)
+            before = snapshot(event, zone)
+        if op == "update" and not context:
             patch = obj.get("changes")
             require(
                 isinstance(patch, dict)
@@ -239,11 +263,14 @@ def write(client, path, profile, zone, op, obj, confirm):
     recipients_list = recipients(event, known)
     after = None if op == "cancel" else snapshot(event, zone)
     plan = dict(
+        **context,
         operation=op,
         profile=profile,
         calendar=client.p["calendar_name"],
         organizer=str(event["ORGANIZER"])[7:],
         recipients=recipients_list,
+        optional=sorted(str(a)[7:] for a in participants(event)
+                        if a.params.get("ROLE") == "OPT-PARTICIPANT"),
         uid=uid,
         etag=etag,
         before=before,
@@ -263,13 +290,14 @@ def write(client, path, profile, zone, op, obj, confirm):
     if not confirm:
         return dict(preview=True, confirmation=token, **plan)
     require(obj.get("confirmation") == token, CONFLICT, 4)
-    payload = b"" if op == "cancel" else cal.to_ical()
-    method = "DELETE" if op == "cancel" else "PUT"
+    delete = op == "cancel" and context.get("scope", "series") == "series"
+    payload = b"" if delete else cal.to_ical()
+    method = "DELETE" if delete else "PUT"
     reserve(digest(["create", uid]) if op == "create" else token)
     try:
         code, _, _ = client.request(method, url, payload, **condition)
         if code in (200, 201, 204):
-            if op == "cancel":
+            if delete:
                 if (
                     client.request("GET", url)[0] == 404
                     and client.lookup(path, uid) is None
@@ -280,6 +308,18 @@ def write(client, path, profile, zone, op, obj, confirm):
             else:
                 status, body, _ = client.request("GET", url)
                 if status == 200:
+                    if context:
+                        from .proposals import validate_source
+                        validate_source(body)
+                        actual = parse(body)
+                        require("METHOD" not in actual and all(
+                            c.name in ("VEVENT", "VTIMEZONE") for c in actual.subcomponents
+                        ), UNKNOWN, 5)
+                        if series.fingerprint(actual) == series.fingerprint(cal):
+                            return dict(verified=True, uid=uid, scope=context["scope"],
+                                        sequence=revision(event), cancelled=op == "cancel",
+                                        delivery="unconfirmed")
+                        raise Problem(UNKNOWN, 5)
                     seen = single(parse(body))
                     if (
                         revision(seen) >= plan["sequence"]

@@ -102,6 +102,15 @@ class Counter(TestCase):
         item, = cal.walk("VEVENT")
         return item
 
+    def test_single_counter(self):
+        self.event("\n".join(line for line in DATA.splitlines()
+                             if not line.startswith(("RRULE", "EXDATE"))))
+        body = {k: v for k, v in ARGS.items() if k != "recurrence_id"}
+        preview = self.call(body)
+        self.assertIsNone(preview["recurrence_id"])
+        self.call(dict(body, confirmation=preview["confirmation"]), True)
+        self.assertNotIn("RECURRENCE-ID", self.outgoing())
+
     def test_preview_confirm_once(self):
         original = self.cal.to_ical()
         preview = self.call()

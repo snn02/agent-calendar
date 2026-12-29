@@ -93,9 +93,18 @@ def parse(data):
     return cal
 
 
-def expand(data, start, end, zone, participant=None):
+def expand(data, start, end, zone, participant=None, pending_for=None):
     cal = parse(data)
     rows = cal.walk("VEVENT")
+    # The expansion library copies the range anchor's ID to every subsequent row.
+    # Reverse its displacement to recover each occurrence's original identity.
+    shifts = {}
+    for e in rows:
+        prop = e.get("RECURRENCE-ID")
+        if prop is not None and prop.params.get("RANGE") == "THISANDFUTURE":
+            key = (str(e["UID"]), prop.dt)
+            require(key not in shifts, "Повторяющаяся граница серии.", 4)
+            shifts[key] = e.start - prop.dt
     if any("RRULE" in e or "RDATE" in e or "RECURRENCE-ID" in e for e in rows):
         for e in rows:
             rule = e.get("RRULE", {})
@@ -135,7 +144,25 @@ def expand(data, start, end, zone, participant=None):
                 )
             )
         if "RECURRENCE-ID" in e:
-            row["recurrence_id"] = e.decoded("RECURRENCE-ID").isoformat()
+            rid = e.decoded("RECURRENCE-ID")
+            if e["RECURRENCE-ID"].params.get("RANGE") == "THISANDFUTURE":
+                offset = shifts[(row["uid"], rid)]
+                if isinstance(rid, datetime) and rid.tzinfo:
+                    rid = e.start.astimezone(rid.tzinfo) - offset
+                else:
+                    rid = e.start - offset
+            row["recurrence_id"] = rid.isoformat()
+        if pending_for is not None:
+            from .meetings import participants, response
+            organizer = str(e.get("ORGANIZER", "")).lower()
+            own = [a for a in participants(e) if str(a).lower() in pending_for]
+            if not organizer or organizer in pending_for or not own:
+                continue
+            require(len(own) == 1, "Неоднозначный адрес участника.", 4)
+            if response(own[0])["partstat"] != "NEEDS-ACTION":
+                continue
+            row = {k: row[k] for k in ("uid", "recurrence_id", "summary", "start", "end")
+                   if k in row}
         if row["start"] < end and (row["end"] > start or row["start"] >= start):
             result.append(row)
     return result

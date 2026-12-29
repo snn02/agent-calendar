@@ -2,7 +2,7 @@
 
 from http.client import HTTPException
 from xml.etree.ElementTree import ParseError
-from datetime import timedelta
+from datetime import timedelta, time
 from bisect import bisect_right
 from . import Problem, require
 from .dav import D, resolve
@@ -46,6 +46,9 @@ def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks)
         if args.interval is None:
             args.interval = 1
         require(1 <= args.interval <= 12, "Интервал от 1 до 12 недель.")
+        require(args.step is None or 5 <= args.step <= 1440, "Шаг поиска от 5 до 1440 минут.")
+        require(all(dt.astimezone(zone).time() == time.min for dt in (a, b)),
+                "Для повторов укажите период в полных местных днях.")
     else:
         require(args.interval is None and args.step is None, "Укажите --repeat weekly.")
         require(b - a <= timedelta(days=31, hours=1), "Сократите период до 31 дня.", 2)
@@ -121,10 +124,7 @@ def weekly(args, a, b, zone, flags, blocks, state):
     from .schedule import local_boundary
 
     first, stop = a.astimezone(zone), b.astimezone(zone)
-    require(not any((first.time() != datetime.min.time(), stop.time() != datetime.min.time())),
-            "Для повторов укажите период в полных местных днях.")
     step = args.step if args.step is not None else args.minutes
-    require(5 <= step <= 1440, "Шаг поиска от 5 до 1440 минут.")
     opening, closing = [datetime.strptime(s, "%H:%M") for s in args.hours.split("-")]
     delta = timedelta(minutes=args.minutes)
     excluded = occupied(blocks, a, b)

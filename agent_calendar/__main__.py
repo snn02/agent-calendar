@@ -112,13 +112,14 @@ def parser():
         if name == "meeting":
             q.add_argument(
                 "action",
-                choices=("capabilities", "status", "create", "update", "cancel", "propose"),
-                help="propose — предложить время экземпляра по UID и RECURRENCE-ID через iMIP",
+                choices=("capabilities", "status", "create", "update", "cancel", "propose",
+                         "pending", "respond", "participants"),
+                help="create с recurrence, update/cancel со scope instance, future или series, propose через iMIP",
             )
             q.add_argument(
                 "--input",
                 choices=["-"],
-                help="JSON через stdin для create, update, cancel, propose",
+                help="JSON через stdin для create, update, cancel, propose, respond и participants",
             )
             q.add_argument(
                 "--confirm-notifications",
@@ -126,6 +127,8 @@ def parser():
                 help="Разрешить отправку при совпадении confirmation",
             )
             q.add_argument("--uid", help="UID встречи для status")
+            q.add_argument("--from", dest="pending_start", help="Начало периода pending")
+            q.add_argument("--to", dest="pending_end", help="Конец pending, исключается")
         if name == "get":
             identity = q.add_mutually_exclusive_group(required=True)
             identity.add_argument("--key", help="Ключ создания agent-calendar")
@@ -287,7 +290,11 @@ def _run(args, stack):
     if cmd == "profiles":
         return manage(args), UTC
     if cmd == "meeting":
-        writing = args.action in ("create", "update", "cancel", "propose")
+        writing = args.action in ("create", "update", "cancel", "propose", "respond", "participants")
+        require((args.action == "pending") == (args.pending_start is not None)
+                == (args.pending_end is not None), "Укажите --from и --to только для pending.")
+        if args.action == "pending":
+            args.start, args.end = args.pending_start, args.pending_end
         require(
             writing == (args.input == "-")
             and (writing or not args.confirm_notifications),
@@ -384,7 +391,7 @@ def _run(args, stack):
     read_only = (
         cmd in {"check", "calendars", "people", "list", "view", "search", "get",
                 "display", "busy", "free", "categories", "conflicts", "availability"}
-        or (cmd == "meeting" and args.action in {"status", "capabilities"})
+        or (cmd == "meeting" and args.action in {"status", "capabilities", "pending"})
     ) and not emails
     budget = ReadBudget() if read_only else None
 
@@ -450,6 +457,12 @@ def _run(args, stack):
             return meetings.capabilities(client, path)[0], zone
         if args.action == "status":
             return meetings.status(client, path, args.uid), zone
+        if args.action == "pending":
+            return meetings.pending(client, path, a, b, zone), zone
+        if args.action in ("respond", "participants"):
+            from .participation import change as participate
+            return participate(client, path, args.profile, args.action, payload(),
+                               args.confirm_notifications), zone
         if args.action == "propose":
             from .proposals import propose
 
@@ -632,7 +645,7 @@ def main():
                 json.dumps(
                     result,
                     ensure_ascii=False,
-                    default=lambda t: t.astimezone(zone).isoformat(),
+                    default=lambda t: (t.astimezone(zone) if isinstance(t, datetime) else t).isoformat(),
                 )
             )
         return 0

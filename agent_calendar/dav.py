@@ -208,7 +208,7 @@ class Client:
         )
         return matches[0]["path"]
 
-    def read(self, path, start, end, zone, participant=None):
+    def read(self, path, start, end, zone, participant=None, *, pending_for=None):
         from .events import decoding_calendar, expand
         from datetime import timedelta
 
@@ -230,7 +230,7 @@ class Client:
             )
             with decoding_calendar(self):
                 events.extend(
-                    expand(pr[C + "calendar-data"].text, start, end, zone, participant)
+                    expand(pr[C + "calendar-data"].text, start, end, zone, participant, pending_for)
                 )
             require(len(events) <= 20000, "Сократите период.", 4)
         return sorted(events, key=lambda e: e["start"])
