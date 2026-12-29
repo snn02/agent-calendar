@@ -1,16 +1,17 @@
 import base64
 import re
-import http.client
-import ssl
+from xml.etree.ElementTree import ParseError
+from defusedxml.common import DefusedXmlException
 from urllib.parse import urlsplit, urljoin, quote, unquote
 from defusedxml.ElementTree import fromstring
 from . import Problem, require
 from .profiles import credentials, allow_write
+from .transport import Failure, READ_METHODS, Transport
 
 D = "{DAV:}"
 C = "{urn:ietf:params:xml:ns:caldav}"
 NS = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"'
-LIMIT = 16 * 1024 * 1024
+CALENDAR_FIELDS = "<d:displayname/><d:resourcetype/><c:supported-calendar-component-set/>"
 
 
 def parts(url):
@@ -40,11 +41,18 @@ def multi(data):
             "Неполный ответ CalDAV.",
             4,
         )
+        hrefs = row.findall(D + "href")
+        require(len(hrefs) == 1 and hrefs[0].text, "Неоднозначный адрес ресурса.", 4)
         props = {}
         for ps in row.findall(D + "propstat"):
-            if ps.findtext(D + "status", "").split()[1] == "200":
-                props.update({el.tag: el for el in ps.find(D + "prop")})
-        yield row.findtext(D + "href"), props
+            statuses = ps.findall(D + "status")
+            groups = ps.findall(D + "prop")
+            require(len(statuses) == len(groups) == 1, "Неоднозначные свойства DAV.", 4)
+            if (statuses[0].text or "").split()[1] == "200":
+                for el in groups[0]:
+                    require(el.tag not in props, "Повтор свойства DAV.", 4)
+                    props[el.tag] = el
+        yield hrefs[0].text, props
 
 
 def resolve(cals, query, aliases):
@@ -64,7 +72,7 @@ def resolve(cals, query, aliases):
 
 
 class Client:
-    def __init__(self, p, login=None):
+    def __init__(self, p, login=None, *, budget=None):
         self.p = p
         self.base = parts(p["url"])
         self.start = self.path(p["url"])
@@ -74,9 +82,10 @@ class Client:
             "Проверьте логин и пароль.",
             3,
         )
-        self.ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        self.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        self.ctx.load_default_certs()
+        self.transport = Transport(self.base, budget)
+
+    def close(self):
+        self.transport.close()
 
     def path(self, href):
         require(href and not href.startswith("//"), "Нет безопасной ссылки CalDAV.", 4)
@@ -98,7 +107,7 @@ class Client:
             and not path.startswith("//")
             and self.path(path) == path
         )
-        if method not in ("GET", "REPORT", "PROPFIND", "OPTIONS"):
+        if method not in READ_METHODS:
             allow_write(self.p)
         auth = base64.b64encode((self.user + ":" + self.password).encode()).decode()
         headers["Authorization"] = "Basic " + auth
@@ -106,30 +115,17 @@ class Client:
             headers["Content-Type"] = (
                 "text/calendar" if method in ("PUT", "POST") else "application/xml"
             ) + "; charset=utf-8"
-        conn = http.client.HTTPSConnection(
-            self.base.hostname, self.base.port, timeout=20, context=self.ctx
-        )
-        try:
-            conn.request(method, path, body, headers)
-            res = conn.getresponse()
-            data = res.read(LIMIT + 1)
-            require(len(data) <= LIMIT, "Слишком большой ответ. Сократите период.", 4)
-            if res.status in (401, 403):
-                raise Problem(
-                    "Сервер отклонил доступ. Проверьте учётную запись и права.", 3
-                )
-            if method == "OPTIONS":
-                return res.status, data, res.getheader("DAV", "")
-            return res.status, data, res.getheader("ETag")
-        finally:
-            conn.close()
+        return self.transport.request(method, path, body, headers)
 
     def query(self, method, path, xml, depth=1):
         status, data, _ = self.request(method, path, xml.encode(), Depth=str(depth))
-        require(
-            status == 207, f"Ошибка CalDAV (HTTP {status}). Проверьте URL и права.", 4
-        )
-        return list(multi(data))
+        if status != 207:
+            raise Failure("http", "status", self.transport.attempts, status=status)
+        try:
+            return list(multi(data))
+        except (ParseError, DefusedXmlException, Problem, IndexError, AttributeError,
+                TypeError, ValueError, LookupError):
+            raise Failure("parse", "xml", self.transport.attempts) from None
 
     def prop(self, path, fields, depth=0):
         return self.query(
@@ -139,7 +135,9 @@ class Client:
             depth,
         )
 
-    def discover(self):
+    def discover(self, *, pinned=False):
+        if pinned and "path" in self.p:
+            return [self._selected()]
         rows = self.prop(
             self.start, "<d:current-user-principal/><c:calendar-home-set/>"
         )
@@ -154,7 +152,7 @@ class Client:
         for home in props[C + "calendar-home-set"].findall(D + "href"):
             rows = self.prop(
                 self.path(home.text),
-                "<d:displayname/><d:resourcetype/><c:supported-calendar-component-set/>",
+                CALENDAR_FIELDS,
                 1,
             )
             for href, pr in rows:
@@ -175,6 +173,29 @@ class Client:
         require(cals, "Нет доступных календарей событий.", 3)
         return list(cals.values())
 
+    def _selected(self):
+        """Depth 0 validates a pinned collection without enumerating other calendars."""
+        path = self.p["path"]
+        require(
+            isinstance(path, str) and path.startswith("/") and path.endswith("/")
+            and self.path(path) == path,
+            "Проверьте путь календаря в профиле.", 3,
+        )
+        rows = self.prop(path, CALENDAR_FIELDS)
+        require(len(rows) == 1, "Неоднозначный ответ о календаре.", 4)
+        href, props = rows[0]
+        kind = props.get(D + "resourcetype")
+        name = props.get(D + "displayname")
+        comps = props.get(C + "supported-calendar-component-set")
+        require(
+            href and self.path(href).rstrip("/") + "/" == path
+            and kind is not None and kind.find(C + "calendar") is not None
+            and name is not None and (name.text or "").strip() == self.p["calendar_name"]
+            and (comps is None or any(x.get("name") == "VEVENT" for x in comps)),
+            "Не удалось подтвердить выбранный календарь. Проверьте check и профиль.", 3,
+        )
+        return {"name": name.text.strip(), "path": path}
+
     def own(self, cals):
         matches = [
             c
@@ -188,7 +209,7 @@ class Client:
         return matches[0]["path"]
 
     def read(self, path, start, end, zone, participant=None):
-        from .events import expand
+        from .events import decoding_calendar, expand
         from datetime import timedelta
 
         # Floating and all-day dates may be filtered in the server's own zone.
@@ -207,16 +228,17 @@ class Client:
                 "Часть событий недоступна.",
                 4,
             )
-            events.extend(
-                expand(pr[C + "calendar-data"].text, start, end, zone, participant)
-            )
+            with decoding_calendar(self):
+                events.extend(
+                    expand(pr[C + "calendar-data"].text, start, end, zone, participant)
+                )
             require(len(events) <= 20000, "Сократите период.", 4)
         return sorted(events, key=lambda e: e["start"])
 
     def lookup(self, path, uid, *, validate_source=None):
         """Use a server-side filter then compare UID exactly, never use UID as a path."""
         from xml.sax.saxutils import escape
-        from .events import parse
+        from .events import decoding_calendar, parse
 
         require(uid and len(uid) <= 1024 and uid.isprintable(), "Проверьте UID.")
         xml = f"""<c:calendar-query {NS}><d:prop><c:calendar-data/></d:prop>
@@ -230,7 +252,8 @@ class Client:
                 "Неполный ответ поиска.",
                 4,
             )
-            events = parse(pr[C + "calendar-data"].text).walk("VEVENT")
+            with decoding_calendar(self):
+                events = parse(pr[C + "calendar-data"].text).walk("VEVENT")
             if not any(str(e.get("UID", "")) == uid for e in events):
                 continue
             require(
@@ -259,7 +282,8 @@ class Client:
         require(status == 200, "Событие недоступно. Повторите поиск.", 4)
         if validate_source is not None:
             validate_source(data)
-        cal = parse(data)
+        with decoding_calendar(self):
+            cal = parse(data)
         require(
             all(str(e.get("UID", "")) == uid for e in cal.walk("VEVENT")),
             "Несовпадение UID.",

@@ -1,9 +1,24 @@
+from contextlib import contextmanager
 import json
 import re
 from datetime import datetime, time, timedelta, UTC, date
 from icalendar import Calendar, Event
 import recurring_ical_events
 from . import Problem, require
+from .transport import Failure
+
+
+@contextmanager
+def decoding_calendar(client):
+    """Classify invalid server data separately from user input and network errors."""
+    try:
+        yield
+    except Problem as exc:
+        # Keep precise local safety checks, e.g. unsupported recurrence frequency.
+        exc.details.update(stage="parse", reason="ical", attempts=client.transport.attempts)
+        raise
+    except (ValueError, TypeError, AttributeError, LookupError, OverflowError):
+        raise Failure("parse", "ical", client.transport.attempts) from None
 
 
 def stamp(value, zone):
@@ -236,7 +251,8 @@ def readback(client, url, zone):
     if status == 404:
         return None
     require(status == 200, "Ошибка чтения по ключу.", 4)
-    events = parse(data).walk("VEVENT")
+    with decoding_calendar(client):
+        events = parse(data).walk("VEVENT")
     require(
         len(events) == 1 and "RRULE" not in events[0] and "RDATE" not in events[0],
         "Ключ занят серией.",

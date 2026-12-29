@@ -27,7 +27,7 @@ PROJECT = {
 MODULES = {
     "__init__", "__main__", "availability", "changes", "dav", "display",
     "events", "freebusy", "invitations", "meetings", "period", "profiles",
-    "schedule", "snapshots", "proposals",
+    "schedule", "snapshots", "proposals", "transport",
 }
 PROJECT.update("runtime/agent_calendar/" + name + ".py" for name in MODULES)
 
