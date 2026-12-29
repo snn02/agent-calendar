@@ -184,10 +184,12 @@ class FreeBusyTests(TestCase):
         self.assertEqual(self.cl.request.call_count, 3)
         create.assert_not_called()
 
-    @patch("agent_calendar.dav.http.client.HTTPSConnection")
+    @patch("http.client.HTTPSConnection")
     def test_calendar_transport(self, connection):
         client = Client({"url": "https://example.org/"}, ("me", "fake"))
         conn = connection.return_value
+        conn.getresponse.return_value.status = 200
+        conn.getresponse.return_value.length = 0
         conn.getresponse.return_value.read.return_value = b""
         client.request("POST", "/out/", b"test")
         headers = conn.request.call_args.args[3]

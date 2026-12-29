@@ -1,4 +1,5 @@
 import argparse
+from contextlib import ExitStack
 import json
 import logging
 import re
@@ -24,6 +25,7 @@ from .schedule import (
     agenda,
 )
 from .dav import Client, resolve
+from .transport import ReadBudget
 from .events import item, draft, create, readback, resource
 
 
@@ -39,7 +41,11 @@ def parser():
     p = Parser(
         prog="agent-calendar",
         description="CalDAV для Windows. Начните с profiles или setup.",
-        epilog="agent-calendar view week --profile demo --date 2027-01-11",
+        epilog=(
+            "agent-calendar view week --profile demo --date 2027-01-11. "
+            "Для безопасного чтения CLI делает до двух повторов на команду. "
+            "При сетевом сбое см. stage и attempts в JSON stderr."
+        ),
     )
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -262,6 +268,11 @@ def payload():
 
 
 def run(args):
+    with ExitStack() as stack:
+        return _run(args, stack)
+
+
+def _run(args, stack):
     cmd = args.cmd
     if cmd in ("snapshot", "changes"):
         from .snapshots import prune
@@ -362,8 +373,27 @@ def run(args):
             "Укажите до 20 различных дополнительных профилей.",
         )
         extras = {n: profile(n) for n in args.also}
-    client = Client(p)
-    cals = client.discover()
+    # Only standalone reads may retry. A write command has no budget, even for
+    # its preflight and verification. VFREEBUSY sends a POST and is excluded.
+    read_only = (
+        cmd in {"check", "calendars", "people", "list", "view", "search", "get",
+                "display", "busy", "free", "categories", "conflicts", "availability"}
+        or (cmd == "meeting" and args.action in {"status", "capabilities"})
+    ) and not emails
+    budget = ReadBudget() if read_only else None
+
+    def open_profile(config):
+        reader = Client(config, budget=budget)
+        stack.callback(reader.close)
+        return reader
+
+    client = open_profile(p)
+    direct = read_only and (
+        cmd in {"display", "view", "list", "search", "categories", "conflicts", "get"}
+        or (cmd == "free" and not args.people)
+        or (cmd == "busy" and args.name is None)
+    )
+    cals = client.discover(pinned=direct)
     if cmd == "calendars":
         return dict(
             calendars=[
@@ -397,8 +427,8 @@ def run(args):
         rows = {display_role: client.read(path, a, b, zone)}
         if args.compare:
             alt_name, alt = configured("actuals")
-            reader = Client(alt)
-            other = reader.own(reader.discover())
+            reader = open_profile(alt)
+            other = reader.own(reader.discover(pinned=True))
             require(
                 (reader.base.hostname, reader.base.port or 443, other)
                 != (client.base.hostname, client.base.port or 443, path),
@@ -479,8 +509,8 @@ def run(args):
         (client.base.hostname, client.base.port or 443, target) for target in paths
     }
     for name, other in extras.items():
-        reader = Client(other)
-        source = reader.own(reader.discover())
+        reader = open_profile(other)
+        source = reader.own(reader.discover(pinned=read_only))
         identity = (reader.base.hostname, reader.base.port or 443, source)
         require(
             identity not in sources,
@@ -489,6 +519,7 @@ def run(args):
         )
         sources.add(identity)
         rows = reader.read(source, left, right, ZoneInfo(other["timezone"]))
+        reader.close()
         events.extend(dict(e, profile=name) for e in rows)
     for target in dict.fromkeys(paths):
         if cmd == "search":
@@ -571,6 +602,7 @@ def main():
     warnings.filterwarnings("error", category=getpass.GetPassWarning)
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
+    details = {}
     try:
         p = parser()
         if not sys.argv[1:]:
@@ -600,6 +632,7 @@ def main():
         return 0
     except Problem as exc:
         message, code = str(exc), exc.code
+        details = exc.details
     except KeyboardInterrupt:
         message, code = "Операция прервана. Перед повтором записи проверьте get.", 130
     except (ValueError, ZoneInfoNotFoundError, OverflowError):
@@ -624,6 +657,7 @@ def main():
                     5: "unverified",
                     130: "interrupted",
                 }[code],
+                **details,
             ),
             ensure_ascii=False,
         ),
