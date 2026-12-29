@@ -12,6 +12,7 @@ PROJECT = {
     "install.ps1",
     "migrate_profile.py",
     "examples/event.json",
+    "skills/calendar-briefing/SKILL.md",
     "skills/agent-calendar/SKILL.md",
     "skills/agent-calendar/scripts/render.py",
     "skills/agent-calendar/assets/calendar.html",

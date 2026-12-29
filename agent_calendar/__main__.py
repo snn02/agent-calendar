@@ -202,6 +202,10 @@ def parser():
                 default=[],
                 help="Дополнительный профиль для чтения, повторяемый",
             )
+        if name == "availability":
+            q.add_argument("--repeat", choices=["weekly"], help="Общие окна в полных местных днях")
+            q.add_argument("--interval", type=int, help="Каждые N недель, от 1 до 12")
+            q.add_argument("--step", type=int, help="Шаг поиска в минутах для --repeat")
         if name in ("book", "free", "availability"):
             q.add_argument(
                 "--buffer-before",
@@ -331,7 +335,9 @@ def _run(args, stack):
         )
         blocks = list(excluded(args.exclude, a, b, zone))
         require(len(args.people) + len(args.emails) <= 20, "До 20 коллег за один поиск.")
-        list(windows([], a, b, zone, args.hours, args.minutes, args.weekdays))
+        # Repeated slots check each wall-clock boundary separately, including DST gaps.
+        limit = a if getattr(args, "repeat", None) else b
+        list(windows([], a, limit, zone, args.hours, args.minutes, args.weekdays))
     emails = getattr(args, "emails", [])
     if cmd == "busy" and args.email is not None:
         emails = [args.email]

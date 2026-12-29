@@ -14,7 +14,7 @@ manifest = sorted(verifier["PROJECT"]) + ["runtime/python.exe", "runtime/tzdata/
 class Distribution(TestCase):
     def test_complete(self):
         check_names(manifest)
-        for missing in ("runtime/python.exe", "runtime/agent_calendar/freebusy.py",
+        for missing in ("skills/calendar-briefing/SKILL.md", "runtime/python.exe", "runtime/agent_calendar/freebusy.py",
                         "runtime/agent_calendar/transport.py",
                         "skills/agent-calendar/assets/calendar.html",
                         "skills/agent-calendar/references/propose.md"):
