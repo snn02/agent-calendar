@@ -32,8 +32,10 @@ foreach ($entry in (Get-ChildItem -LiteralPath $deps -Force)) {
     }
 }
 New-Item -ItemType Directory "$runtime/agent_calendar","$stage/skills/agent-calendar","$stage/examples" | Out-Null
-Copy-Item agent_calendar/__init__.py,agent_calendar/__main__.py,agent_calendar/changes.py,agent_calendar/meetings.py,agent_calendar/snapshots.py,agent_calendar/invitations.py,agent_calendar/proposals.py,agent_calendar/availability.py,agent_calendar/freebusy.py,agent_calendar/display.py,agent_calendar/dav.py,agent_calendar/transport.py,agent_calendar/profiles.py,agent_calendar/period.py,agent_calendar/events.py,agent_calendar/schedule.py "$runtime/agent_calendar"
+Copy-Item agent_calendar/__init__.py,agent_calendar/__main__.py,agent_calendar/changes.py,agent_calendar/meetings.py,agent_calendar/snapshots.py,agent_calendar/invitations.py,agent_calendar/proposals.py,agent_calendar/availability.py,agent_calendar/freebusy.py,agent_calendar/display.py,agent_calendar/dav.py,agent_calendar/transport.py,agent_calendar/profiles.py,agent_calendar/period.py,agent_calendar/events.py,agent_calendar/schedule.py,agent_calendar/series.py,agent_calendar/participation.py "$runtime/agent_calendar"
 Copy-Item tools/agent-calendar.cmd,tools/migrate_profile.py,README.md,SECURITY.md,install.ps1 $stage
+New-Item -ItemType Directory "$stage/skills/calendar-briefing" | Out-Null
+Copy-Item -LiteralPath 'skills/calendar-briefing/SKILL.md' -Destination "$stage/skills/calendar-briefing/SKILL.md"
 $skill = "$stage/skills/agent-calendar"
 New-Item -ItemType Directory "$skill/scripts","$skill/assets","$skill/references" | Out-Null
 $skillFiles = @(
@@ -49,7 +51,7 @@ Copy-Item examples/event.json "$stage/examples"
 & $python -I -B -m unittest discover -s tests
 if ($LASTEXITCODE) {throw 'Tests failed'}
 $version = & "$stage/agent-calendar.cmd" --version
-if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+(rc\d+)?$') {throw 'Version failed'}
+if ($LASTEXITCODE -or $version -notmatch '^\d+\.\d+\.\d+((rc|dev)\d+)?$') {throw 'Version failed'}
 $name = "agent-calendar-$version-windows-x64.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($stage, "$stage.zip")
 python -I tools/verify.py "$stage.zip" $stage

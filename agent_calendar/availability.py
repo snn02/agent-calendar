@@ -2,7 +2,7 @@
 
 from http.client import HTTPException
 from xml.etree.ElementTree import ParseError
-from datetime import timedelta
+from datetime import timedelta, time
 from bisect import bisect_right
 from . import Problem, require
 from .dav import D, resolve
@@ -42,7 +42,16 @@ def people(client, cals, owner, aliases, action, text):
 
 
 def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks):
-    require(b - a <= timedelta(days=31, hours=1), "Сократите период до 31 дня.", 2)
+    if args.repeat:
+        if args.interval is None:
+            args.interval = 1
+        require(1 <= args.interval <= 12, "Интервал от 1 до 12 недель.")
+        require(args.step is None or 5 <= args.step <= 1440, "Шаг поиска от 5 до 1440 минут.")
+        require(all(dt.astimezone(zone).time() == time.min for dt in (a, b)),
+                "Для повторов укажите период в полных местных днях.")
+    else:
+        require(args.interval is None and args.step is None, "Укажите --repeat weekly.")
+        require(b - a <= timedelta(days=31, hours=1), "Сократите период до 31 дня.", 2)
     require(args.people or args.emails, "Укажите коллегу через --with или --with-email.")
     columns = [dict(owner=True)]
     paths = [path]
@@ -83,6 +92,12 @@ def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks)
         idx = bisect_right(ends, x)
         return "busy" if idx < len(spans) and spans[idx][0] < y else "free"
 
+    if args.repeat:
+        result = weekly(args, a, b, zone, flags, blocks, state)
+        return dict(timezone=str(zone), columns=columns, slots=result,
+                    repeat=args.repeat, interval=args.interval,
+                    complete=None not in flags and not any(s["unknown_count"] for s in result))
+
     slots = []
     delta = timedelta(minutes=args.minutes)
     for x, end in windows(blocks, a, b, zone, args.hours, args.minutes, args.weekdays):
@@ -101,6 +116,58 @@ def matrix(client, cals, path, aliases, args, a, b, zone, before, after, blocks)
     return dict(
         timezone=str(zone), columns=columns, slots=slots, complete=None not in flags
     )
+
+
+def weekly(args, a, b, zone, flags, blocks, state):
+    """Enumerate local times, keeping missing and ambiguous DST slots visible."""
+    from datetime import datetime
+    from .schedule import local_boundary
+
+    first, stop = a.astimezone(zone), b.astimezone(zone)
+    step = args.step if args.step is not None else args.minutes
+    opening, closing = [datetime.strptime(s, "%H:%M") for s in args.hours.split("-")]
+    delta = timedelta(minutes=args.minutes)
+    excluded = occupied(blocks, a, b)
+    mask = ([end for _, end in excluded], excluded)
+    slots = []
+    for offset in range(7 * args.interval):
+        day = first.date() + timedelta(days=offset)
+        if day >= stop.date() or (args.weekdays and day.weekday() >= 5):
+            continue
+        clock = opening
+        while clock + delta <= closing:
+            require(len(slots) < 5000, "Увеличьте шаг поиска.", 4)
+            busy, unknown = [], []
+            count = 0
+            date = day
+            while date < stop.date():
+                count += 1
+                try:
+                    x = local_boundary(date, clock.time(), zone)
+                    y = local_boundary(date, (clock + delta).time(), zone)
+                except Problem:
+                    unknown.append(date.isoformat())
+                else:
+                    if y - x != delta:
+                        unknown.append(date.isoformat())
+                    elif state(mask, x, y) == "busy" or any(
+                        state(pair, x, y) == "busy" for pair in flags
+                    ):
+                        busy.append(date.isoformat())
+                    elif None in flags:
+                        unknown.append(date.isoformat())
+                date += timedelta(weeks=args.interval)
+            if count > 1:
+                slots.append(dict(
+                    first_date=day.isoformat(), weekday=day.isoweekday(),
+                    time=clock.strftime("%H:%M"), minutes=args.minutes,
+                    total=count, free_count=count - len(busy) - len(unknown),
+                    busy_count=len(busy), unknown_count=len(unknown),
+                    busy_dates=busy, unknown_dates=unknown,
+                    all_free=not busy and not unknown,
+                ))
+            clock += timedelta(minutes=step)
+    return slots
 
 
 def ignore_one(client, path, uid, rows):

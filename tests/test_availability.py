@@ -73,6 +73,33 @@ class Availability(TestCase):
         self.assertFalse(got["slots"][0]["all_free"])
         self.assertEqual(got["slots"][0]["states"][1], "unknown")
 
+    def test_weekly(self):
+        opts = "availability" + self.opts.replace("01-12", "03-02") + " --repeat weekly"
+        self.cl.read = Mock(side_effect=[[], [self.row]])
+        result = self.call(opts + " --interval 2 --step 15 --weekdays")
+        slot = result["slots"][0]
+        self.assertEqual(slot["total"], 4)
+        self.assertEqual(slot["free_count"], 3)
+        self.assertEqual(slot["busy_dates"], ["2027-01-11"])
+        self.assertEqual(result["slots"][1]["time"], "09:15")
+        self.assertTrue(result["slots"][2]["all_free"])
+        self.assertNotIn("secret", str(result))
+        self.cl.read = Mock(side_effect=[[], Problem("private", 3)])
+        missing = self.call(opts + " --exclude 09:00-09:30")
+        self.assertFalse(missing["complete"])
+        self.assertEqual(missing["slots"][0]["busy_count"], 8)
+        self.assertEqual(missing["slots"][1]["unknown_count"], 8)
+        self.assertFalse(any(s["free_count"] for s in missing["slots"]))
+
+    def test_weekly_dst(self):
+        self.cl.p["timezone"] = "Europe/Berlin"
+        self.cl.read = Mock(return_value=[])
+        opts = self.opts.replace("01-11", "03-21").replace("01-12", "04-05")
+        result = self.call("availability" + opts.replace("09:00-10:00", "02:00-03:00")
+                           + " --repeat weekly")
+        self.assertEqual(result["slots"][0]["unknown_dates"], ["2027-03-28"])
+        self.assertFalse(result["slots"][0]["all_free"])
+
     def test_people(self):
         found = self.call("people search --profile demo --name ali")
         self.assertEqual(found["items"], [dict(name="Alice", aliases=["a"])])

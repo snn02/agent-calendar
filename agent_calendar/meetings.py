@@ -125,6 +125,8 @@ def capabilities(client, path):
         can_create=ok and allows("bind"),
         can_update=ok and allows("write-content"),
         can_cancel=ok and allows("unbind"),
+        can_respond=auto and mine and writable and mail and allows("write-content")
+        and bool(out & {D + "all", C + "schedule-send", C + "schedule-send-reply"}),
     ), known
 
 
@@ -153,6 +155,15 @@ def revision(event):
     return int(value)
 
 
+def pending(client, path, a, b, zone):
+    who, pr = principal(client)
+    owner = link(client, properties(client, path, RIGHTS), D + "owner")
+    mine = {s.lower() for s in addresses(pr) if valid_mail(s)}
+    require(mine and owner and owner.rstrip("/") == who.rstrip("/"),
+            "Нельзя подтвердить адрес или владельца календаря.", 3)
+    return dict(items=client.read(path, a, b, zone, pending_for=mine))
+
+
 def status(client, path, uid):
     require(
         isinstance(uid, str) and uid.strip() and len(uid) <= 1024 and uid.isprintable(),
@@ -172,6 +183,13 @@ def status(client, path, uid):
         4,
     )
     known = addresses(principal(client)[1])
+    extra = {}
+    if "RRULE" in event or "RDATE" in event:
+        from .series import metadata
+        extra["series"] = metadata(cal, event)
+        exceptions = [e for e in events if "RECURRENCE-ID" in e]
+        for info, exception in zip(extra["series"]["exceptions"], exceptions, strict=True):
+            info["attendees"] = [response(a) for a in participants(exception)]
     return dict(
         uid=uid,
         etag=etag,
@@ -180,5 +198,7 @@ def status(client, path, uid):
         is_organizer=str(org) in known if known else None,
         recurring=len(events) > 1
         or any(k in event for k in ("RRULE", "RDATE", "EXRULE", "EXDATE")),
-        attendees=[response(a) for a in participants(event)],
+        attendees=[dict(response(a), role=str(a.params.get("ROLE", "REQ-PARTICIPANT")))
+                   for a in participants(event)],
+        **extra,
     )

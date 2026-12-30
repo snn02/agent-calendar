@@ -26,7 +26,7 @@ def occupied(events, a, b):
 
 
 def local_boundary(day, clock, zone):
-    local = datetime.combine(day, clock)
+    local = datetime.combine(day, clock).replace(fold=0)
     value = stamp(local, zone)
     require(
         local.replace(tzinfo=zone, fold=1).astimezone(UTC) == value,

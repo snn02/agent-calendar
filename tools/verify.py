@@ -12,6 +12,7 @@ PROJECT = {
     "install.ps1",
     "migrate_profile.py",
     "examples/event.json",
+    "skills/calendar-briefing/SKILL.md",
     "skills/agent-calendar/SKILL.md",
     "skills/agent-calendar/scripts/render.py",
     "skills/agent-calendar/assets/calendar.html",
@@ -27,7 +28,7 @@ PROJECT = {
 MODULES = {
     "__init__", "__main__", "availability", "changes", "dav", "display",
     "events", "freebusy", "invitations", "meetings", "period", "profiles",
-    "schedule", "snapshots", "proposals", "transport",
+    "schedule", "series", "participation", "snapshots", "proposals", "transport",
 }
 PROJECT.update("runtime/agent_calendar/" + name + ".py" for name in MODULES)
 
