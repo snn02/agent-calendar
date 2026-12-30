@@ -1,4 +1,4 @@
-__version__ = "0.4.0dev1"
+__version__ = "0.4.0dev2"
 
 
 class Problem(Exception):

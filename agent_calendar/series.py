@@ -165,11 +165,14 @@ def move_all(master, overrides, start, end, seq):
         if values:
             replace(master, name, [shift(dt) for dt in values])
     for key, event in overrides.items():
+        generated = event.get(FUTURE) == slot_key(event)
         params = event["RECURRENCE-ID"].params
         replace(event, "RECURRENCE-ID", shift(key),
                 **({"RANGE": params["RANGE"]} if "RANGE" in params else {}))
         replace(event, "DTSTART", shift(event.start))
         replace(event, "DTEND", shift(event.end))
+        if generated:
+            replace(event, FUTURE, slot_key(event))
         bump(event, seq)
     replace(master, "DTSTART", start)
     replace(master, "DTEND", end)
@@ -232,6 +235,103 @@ def truncate(cal, master, rid):
                          or utc(c.decoded("RECURRENCE-ID")) < rid]
 
 
+FUTURE = "X-AGENT-CALENDAR-FUTURE"
+MAX_RESOURCE = 1024 * 1024
+LIMIT = "Слишком большая серия для безопасного переноса. Запись не выполнялась."
+
+
+def original_dates(master):
+    """Enumerate the complete base set, without applying detached overrides."""
+    from dateutil.rrule import rrulestr
+
+    zone = master.start.tzinfo
+    rule = master.get("RRULE")
+    ids = {utc(master.start)}
+    if rule:
+        require(("COUNT" in rule) != ("UNTIL" in rule),
+                "Для переноса future нужна конечная серия с COUNT или UNTIL.", 4)
+        require(not set(rule) - {"FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "WKST"}
+                and rule.get("FREQ") in (["DAILY"], ["WEEKLY"], ["MONTHLY"], ["YEARLY"])
+                and ("BYDAY" not in rule or (rule["FREQ"] == ["WEEKLY"]
+                     and all(d in DAYS for d in rule["BYDAY"])))
+                and 1 <= rule.get("INTERVAL", [1])[0] <= 366, INVALID, 4)
+        if "COUNT" in rule:
+            require(1 <= rule["COUNT"][0] <= 1000, LIMIT, 4)
+        recurrence = rrulestr(rule.to_ical().decode("ascii"), dtstart=master.start)
+        total = 0
+        for index, value in enumerate(recurrence):
+            require(index < 1000, LIMIT, 4)
+            require(index or utc(value) == utc(master.start), INVALID, 4)
+            require(local_boundary(value.date(), value.time(), zone) == utc(value), INVALID, 4)
+            ids.add(utc(value))
+            total += 1
+        require(total and ("COUNT" not in rule or total == rule["COUNT"][0]), INVALID, 4)
+    ids.update(dates(master, "RDATE"))
+    require(len(ids) <= 1000, LIMIT, 4)
+    return ids.difference(dates(master, "EXDATE"))
+
+
+def slot_key(event):
+    # A time edit from another client detaches a generated override.
+    return "/".join(utc(v).strftime("%Y%m%dT%H%M%SZ") for v in (event.start, event.end))
+
+
+def move_future(cal, master, overrides, target, rid, start, end, seq):
+    """Encode a bounded move in a single PUT for exact-ID scheduling services."""
+    require(not any("RANGE" in e["RECURRENCE-ID"].params for e in overrides.values()),
+            "В серии уже есть RANGE. Нельзя безопасно заменить границу автоматически.", 4)
+    ids = original_dates(master)
+    require(rid in ids and set(overrides) <= ids, INVALID, 4)
+    zone = master.start.tzinfo
+    shift = start.replace(tzinfo=None) - rid.astimezone(zone).replace(tzinfo=None)
+    duration = end.replace(tzinfo=None) - start.replace(tzinfo=None)
+    require(duration > timedelta(0) and duration == utc(end) - utc(start), INVALID, 4)
+    size = len(cal.to_ical())
+    require(size <= MAX_RESOURCE, LIMIT, 4)
+    moved, kept = [], []
+    starts = set()
+    for key in sorted(ids):
+        existing = overrides.get(key)
+        generated = existing is not None and existing.get(FUTURE) == slot_key(existing)
+        if key < rid or (key > rid and existing is not None and not generated):
+            when = utc(existing.start) if existing is not None else key
+            if key > rid:
+                kept.append(key)
+        else:
+            require(len(moved) < 100, LIMIT, 4)
+            original = key.astimezone(zone)
+            require(local_boundary(original.date(), original.time(), zone) == key, INVALID, 4)
+            wall = original.replace(tzinfo=None) + shift
+            until = wall + duration
+            when = local_boundary(wall.date(), wall.time(), zone)
+            finish = local_boundary(until.date(), until.time(), zone)
+            require(finish - when == duration, "Переход часов меняет длительность встречи.", 4)
+            if existing is not None:
+                size -= len(existing.to_ical())
+            if key == rid:
+                event = target
+            elif existing is not None:
+                event = existing
+            else:
+                event = deepcopy(master)
+                for field in RULES:
+                    event.pop(field, None)
+            replace(event, "RECURRENCE-ID", original)
+            replace(event, "DTSTART", when.astimezone(zone))
+            replace(event, "DTEND", finish.astimezone(zone))
+            replace(event, FUTURE, slot_key(event))
+            bump(event, seq)
+            size += len(event.to_ical())
+            require(size <= MAX_RESOURCE, LIMIT, 4)
+            if existing is None:
+                cal.add_component(event)
+            moved.append(key)
+        require(when not in starts, "Два повтора получили бы одно начало.", 4)
+        starts.add(when)
+    require(len(cal.to_ical()) <= MAX_RESOURCE, LIMIT, 4)
+    return dict(strategy="explicit_instances", affected=moved, preserved=kept)
+
+
 def edit(cal, obj, op, zone, known):
     master, overrides = inspect(cal, obj["uid"], known)
     scope = obj.get("scope")
@@ -268,12 +368,10 @@ def edit(cal, obj, op, zone, known):
             require(local_boundary(dt.date(), dt.time(), tz) == utc(dt), INVALID)
         if scope == "series":
             move_all(master, overrides, start, end, seq)
+        elif scope == "future":
+            info.update(move_future(cal, master, overrides, target, rid, start, end, seq))
         else:
-            if scope == "future":
-                require(not any(k > rid and "RANGE" in e["RECURRENCE-ID"].params
-                                for k, e in overrides.items()),
-                        "После выбранной даты есть другая граница серии.", 4)
-                replace(target, "RECURRENCE-ID", rid.astimezone(tz), RANGE="THISANDFUTURE")
+            target.pop(FUTURE, None)
             replace(target, "DTSTART", start)
             replace(target, "DTEND", end)
             bump(target, seq)
